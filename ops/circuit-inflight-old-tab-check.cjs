@@ -7,13 +7,17 @@ const assert = require('assert/strict');
 
 // The parent revision still saves circuit progress in localStorage.
 const oldScript = execFileSync('git', ['show', 'f7574a1:site/game.js']);
-const root = path.resolve('site');
+const root = path.resolve(process.env.SITE_DIR || 'site');
+const oldRoot = path.resolve('site');
+const fixed = process.env.RECOVERY_FIXED === '1';
 const server = http.createServer((req, res) => {
   let name = new URL(req.url, 'http://localhost').pathname;
   if (name === '/old/game.js') return res.writeHead(200, {'Content-Type':'text/javascript'}).end(oldScript);
-  if (name.startsWith('/old/')) name = name.slice(4);
-  const file = path.resolve(root, '.' + name);
-  if (!file.startsWith(root + path.sep)) return res.writeHead(400).end();
+  const old = name.startsWith('/old/');
+  if (old) name = name.slice(4);
+  const base = old ? oldRoot : root;
+  const file = path.resolve(base, '.' + name);
+  if (!file.startsWith(base + path.sep)) return res.writeHead(400).end();
   fs.readFile(file, (error, data) => error ? res.writeHead(404).end() : res.writeHead(200, {'Content-Type':{'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css'}[path.extname(file)] || 'text/plain'}).end(data));
 });
 
@@ -46,7 +50,7 @@ const server = http.createServer((req, res) => {
         for (const page of [newer, older]) await page.clock.install({time:new Date('2026-11-08T03:00:00Z')});
         const base = `http://127.0.0.1:${server.address().port}`;
         const query = `game=circuit&mode=daily&difficulty=${mode}&version=${version}`;
-        await newer.goto(`${base}/game.html?${query}`);
+        await newer.goto(fixed ? `${base}/play-circuit.html?mode=daily&difficulty=${mode}&version=${version}` : `${base}/game.html?${query}`);
         await older.goto(`${base}/old/game.html?${query}`);
         for (const page of [newer, older]) await page.waitForFunction(() => document.querySelectorAll('#board button').length && !document.querySelector('#restart').disabled);
         const id = `circuit-${storageMode}-v${version}`, oldKey = `kihamda-daily-${id}`;
@@ -85,7 +89,7 @@ const server = http.createServer((req, res) => {
         assert.deepEqual(restored[0].turns, saved[0].turns);
         assert.equal(await newer.evaluate(key => localStorage.getItem(key), oldKey), old);
         assert.deepEqual(errors, []);
-        console.log(`${mode}: in-flight old-tab write, notification, both records and restore passed`);
+        console.log(`${fixed ? 'fixed' : 'dynamic'} ${mode}: in-flight old-tab write, notification, both records and restore passed`);
       } finally { await context.close(); }
     }
   } finally { await browser.close(); server.close(); }
