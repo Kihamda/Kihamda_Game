@@ -1,0 +1,158 @@
+const {chromium} = require('playwright');
+const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const root = path.resolve(process.env.SITE_DIR || 'site'), fixed = process.env.RECOVERY_FIXED === '1';
+const server = http.createServer((request, response) => {
+  let name = new URL(request.url, 'http://localhost').pathname;
+  const base = root;
+  const file = path.resolve(base, '.' + name);
+  if (!file.startsWith(base + path.sep)) return response.writeHead(400).end();
+  fs.readFile(file, (error, data) => error ? response.writeHead(404).end() : response.writeHead(200, {
+    'Content-Type': {'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css'}[path.extname(file)] || 'text/plain'
+  }).end(data));
+});
+
+async function snapshot(page) {
+  return page.evaluate(async () => {
+    const db = await openDailyDatabase();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('games'), store = tx.objectStore('games');
+      const keys = store.getAllKeys(), values = store.getAll();
+      tx.oncomplete = () => { db.close(); resolve(keys.result.map((key, index) => [key, values.result[index]])); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    });
+  });
+}
+
+(async () => {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const browser = await chromium.launch({headless:true, executablePath:process.env.CHROME_PATH});
+  try {
+    for (const mode of ['easy', 'normal', 'hard', 'oni', 'kiwami']) {
+      const context = await browser.newContext();
+      try {
+        const page = await context.newPage(), older = await context.newPage(), blocker = await context.newPage(), errors = [];
+        for (const p of [page, older, blocker]) {
+          p.on('pageerror', error => errors.push(error.message));
+          await p.clock.install({time:new Date('2026-11-08T03:00:00Z')});
+        }
+        const version = 2, id = `path-${mode}-v${version}`;
+        const base = `http://127.0.0.1:${server.address().port}`, query = `mode=daily&difficulty=${mode}&version=${version}`;
+        await page.goto(fixed ? `${base}/play-path.html?${query}` : `${base}/game.html?game=path&${query}`);
+        await page.waitForFunction(() => document.querySelectorAll('#board button').length && !document.querySelector('#restart').disabled);
+        const choice = await page.evaluate(mode => {
+          const puzzle = generateFivePath(mode, todayInTokyo());
+          return Array.from({length:(puzzle.size || 5) ** 2}, (_, index) => index)
+            .find(index => validPathSteps(puzzle, [[index]]));
+        }, mode);
+        assert.notEqual(choice, undefined);
+        await page.locator('#board button').nth(choice).click();
+        await page.waitForFunction(() => !document.querySelector('.path-undo').disabled && !document.querySelector('#restart').disabled);
+        const current = (await snapshot(page)).find(([key]) => key === id)[1];
+        const legacyKey = `kihamda-daily-${id}`;
+        await page.evaluate(({key, record}) => localStorage.setItem(key, JSON.stringify(record)), {key:legacyKey, record:current[0]});
+        await page.reload();
+        await page.getByText('日付ごとに記録を選んでね').waitFor();
+        await page.locator('.sum-recovery select').selectOption('versioned');
+        await page.getByRole('button', {name:'選択内容を確認'}).click();
+        await page.getByRole('button', {name:'この内容で保存'}).click();
+        await page.waitForFunction(() => !document.querySelector('.path-undo').disabled && !document.querySelector('#restart').disabled);
+        await page.evaluate(async ({id, current}) => {
+          const db = await openDailyDatabase();
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction('games', 'readwrite');
+            tx.objectStore('games').put({game:id, records:current, legacy:null, createdAt:new Date().toISOString()}, `backup:${id}:single-race`);
+            tx.oncomplete = resolve;
+            tx.onabort = () => reject(tx.error);
+          });
+          db.close();
+        }, {id, current});
+        await page.locator('.path-undo').click();
+        await page.waitForFunction(async id => {
+          const db = await openDailyDatabase();
+          return new Promise(resolve => {
+            const tx = db.transaction('games'), request = tx.objectStore('games').get(id);
+            tx.oncomplete = () => { db.close(); resolve(request.result?.[0]?.moves === 2); };
+          });
+        }, id);
+        await blocker.goto(fixed ? `${base}/play-path.html?${query}` : `${base}/game.html?game=path&${query}`);
+        await blocker.waitForFunction(() => document.querySelectorAll('#board button').length && !document.querySelector('#restart').disabled);
+        const before = await snapshot(page);
+        const archive = before.find(([key]) => key === `backup:${id}:single-race`);
+        assert.deepEqual(archive[1].records, current);
+        assert.notDeepEqual(before.find(([key]) => key === id)[1], current);
+        await older.goto(`${base}/index.html`);
+        await page.getByRole('button', {name:'退避した記録を見る'}).click();
+        await page.locator('button[data-kind=basic][data-source=database][data-archive-id=single-race]').click();
+        await blocker.evaluate(async () => {
+          const db = await openDailyDatabase();
+          db.onversionchange = () => db.close();
+          window.releaseWrite = false;
+          window.lockFinished = new Promise((resolve, reject) => {
+            const tx = db.transaction('games', 'readwrite'), store = tx.objectStore('games');
+            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onabort = () => { db.close(); reject(tx.error); };
+            function keep() {
+              const request = store.get('__queued_restore_check__');
+              request.onsuccess = () => { window.lockHeld = true; if (!window.releaseWrite) keep(); };
+            }
+            keep();
+          });
+        });
+        await blocker.waitForFunction(() => window.lockHeld === true);
+        await page.evaluate(() => {
+          window.queuedWrites = 0;
+          const original = IDBDatabase.prototype.transaction;
+          IDBDatabase.prototype.transaction = function(store, mode, ...args) {
+            if (mode === 'readwrite') window.queuedWrites++;
+            return original.call(this, store, mode, ...args);
+          };
+        });
+        await page.getByRole('button', {name:'この記録を復元', exact:true}).click();
+        await page.waitForFunction(() => window.queuedWrites > 0);
+        assert.equal(await blocker.evaluate(() => window.releaseWrite), false);
+        const legacy = await older.evaluate(key => localStorage.getItem(key), legacyKey);
+        assert.deepEqual(JSON.parse(legacy), current[0]);
+        await older.evaluate(() => {
+          window.upgradeFinished = false;
+          window.upgrade = new Promise((resolve, reject) => {
+            const request = indexedDB.open('kihamda-games-daily', 2);
+            request.onsuccess = () => { request.result.close(); window.upgradeFinished = true; resolve(); };
+            request.onerror = () => reject(request.error);
+          });
+        });
+        await page.getByText('記録が変わったよ。画面を開き直してね。').waitFor();
+        assert.equal(await older.evaluate(() => window.upgradeFinished), false);
+        assert.equal(await page.locator('.sum-recovery button:enabled, .sum-recovery select:enabled').count(), 0);
+        assert.equal(await page.locator('#restart').isDisabled(), true);
+        assert.equal(await page.locator('#board button:enabled').count(), 0);
+        await blocker.evaluate(() => { window.releaseWrite = true; });
+        await blocker.evaluate(() => window.lockFinished);
+        await older.evaluate(() => window.upgrade);
+        await page.getByText('記録が変わったか、確認できないよ。画面を開き直してね。').waitFor();
+        const readUpgraded = () => older.evaluate(() => new Promise((resolve, reject) => {
+          const request = indexedDB.open('kihamda-games-daily', 2);
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const db = request.result, tx = db.transaction('games'), store = tx.objectStore('games');
+            const keys = store.getAllKeys(), values = store.getAll();
+            tx.oncomplete = () => { db.close(); resolve(keys.result.map((key, index) => [key, values.result[index]])); };
+            tx.onabort = () => { db.close(); reject(tx.error); };
+          };
+        }));
+        assert.deepEqual(await readUpgraded(), before);
+        assert.equal(await older.evaluate(key => localStorage.getItem(key), legacyKey), legacy);
+        assert.equal(await page.locator('.sum-recovery button:enabled, .sum-recovery select:enabled').count(), 0);
+        assert.equal(await page.locator('#restart').isDisabled(), true);
+        assert.equal(await page.locator('#board button:enabled').count(), 0);
+        await page.reload();
+        await page.getByText('記録を読み込めないため、今回の進み具合は保存されないよ。').waitFor();
+        await page.locator('#board button').nth(choice).click();
+        await page.waitForFunction(() => !document.querySelector('.path-undo').disabled);
+        assert.deepEqual(await readUpgraded(), before);
+        assert.equal(await page.evaluate(key => localStorage.getItem(key), legacyKey), legacy);
+        assert.deepEqual(errors, []);
+        console.log(`${fixed ? 'fixed' : 'dynamic'} ${mode}: queued single-candidate restore interrupted by database upgrade; all records retained through reload and unsaved play`);
+      } finally { await context.close(); }
+    }
+  } finally { await browser.close(); server.close(); }
+})().catch(error => { console.error(error); server.close(); process.exitCode = 1; });
