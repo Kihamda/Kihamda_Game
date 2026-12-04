@@ -16,6 +16,8 @@ const server = http.createServer((req, res) => {
   try {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const page = await browser.newPage({viewport:{width:375,height:667},hasTouch:true});
+    const staticGarden = await (await fetch(`${origin}/play-garden.html`)).text();
+    assert(staticGarden.includes('<section id="garden-guide" class="game-guide">'));
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     async function checkIcon(){const icon=await page.locator('link[rel=icon]').getAttribute('href');assert(icon.startsWith('data:image/svg+xml,'));assert(await page.evaluate(async url=>{const svg=new DOMParser().parseFromString(await (await fetch(url)).text(),'image/svg+xml');return svg.documentElement.localName==='svg'&&!!svg.querySelector('rect')&&!!svg.querySelector('path')},icon));}
     for(const width of [320,375,1280]) {
@@ -27,6 +29,27 @@ const server = http.createServer((req, res) => {
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       const rects=await links.evaluateAll(items=>items.map(el=>{const r=el.getBoundingClientRect();return [r.width,r.height,r.right]}));
       assert(rects.every(([w,h,right])=>w>=44&&h>=44&&right<=width));
+      await page.getByRole('link',{name:'このサイトについて'}).click();
+      assert.equal(new URL(page.url()).pathname, '/site-info.html');
+      assert(await page.getByRole('heading',{name:'ゲームの記録について'}).isVisible());
+      assert((await page.locator('main').innerText()).includes('localStorageやIndexedDB'));
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    for (const width of [375,1280]) {
+      await page.setViewportSize({width,height:800});
+      await page.goto(`${origin}/play-path.html`);
+      assert(await page.locator('#path-guide').isVisible());
+      assert.equal(await page.locator('#path-guide li').count(),5);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      assert.equal(await page.locator('#garden-guide').count(),0);
+      await page.goto(`${origin}/play-garden.html`);
+      assert(await page.locator('#garden-guide').isVisible());
+      assert.equal(await page.locator('#garden-guide li').count(),5);
+      assert.equal(await page.locator('#path-guide').count(),0);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.goto(`${origin}/play-mirror.html`);
+      assert.equal(await page.locator('#path-guide').count(),0);
+      assert.equal(await page.locator('#garden-guide').count(),0);
     }
     await page.setViewportSize({width:375,height:667});
     await page.goto(`${origin}/index.html`);
@@ -51,10 +74,48 @@ const server = http.createServer((req, res) => {
     const pattern=await page.locator('.mirror-sample').evaluateAll(els=>els.map(el=>el.classList.contains('on')));
     for(let i=0;i<9;i++)if(pattern[Math.floor(i/3)*3+2-i%3])await page.locator('.mirror button').nth(i).click();
     assert((await page.locator('#status').textContent()).includes('クリア'));
+    assert(await page.locator('.next-games').isVisible());
+    assert.equal(await page.locator('.next-games-links:not(.next-daily) a').count(),2);
+    assert(await page.locator('.next-daily').isHidden());
+    assert.equal(await page.locator('.next-games a').first().getAttribute('href'),'play-garden.html');
+    const mirrorSaved=await page.evaluate(()=>localStorage.getItem('kihamda-mirror-v1-normal'));
+    await page.locator('.next-games a').first().click();
+    assert.equal(new URL(page.url()).pathname,'/play-garden.html');
+    assert.equal(await page.evaluate(()=>localStorage.getItem('kihamda-mirror-v1-normal')),mirrorSaved);
+    await page.waitForFunction(()=>document.querySelectorAll('#board button').length===16&&!document.querySelector('#restart').disabled);
+    const gardenSolution=await page.evaluate(()=>{
+      const clues=[...document.querySelectorAll('.garden-clue')].map(el=>Number(el.textContent)),cols=clues.slice(1,5),rows=clues.slice(5);
+      for(let mask=0;mask<65536;mask++)if(rows.every((n,r)=>[0,1,2,3].reduce((v,c)=>v+((mask>>(r*4+c))&1),0)===n)&&cols.every((n,c)=>[0,1,2,3].reduce((v,r)=>v+((mask>>(r*4+c))&1),0)===n))return mask;
+      return null;
+    });
+    assert.notEqual(gardenSolution,null);
+    await page.evaluate(()=>localStorage.setItem('kihamda-daily-sum-normal-v2', JSON.stringify({date:'2026-01-01',moves:0})));
+    for(let i=0;i<16;i++)if((gardenSolution>>i)&1){await page.locator('#board button').nth(i).click();await page.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+    const dailyLink=page.locator('.next-daily a');
+    assert(await dailyLink.isVisible());
+    await page.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('まだ記録のない'));
+    assert.notEqual(await dailyLink.getAttribute('href'),'play-sum.html');
+    const destination=await dailyLink.getAttribute('href');
+    assert.equal(await page.evaluate(()=>localStorage.getItem('kihamda-daily-sum-normal-v2')), '{"date":"2026-01-01","moves":0}');
+    await dailyLink.focus();await page.keyboard.press('Enter');
+    await page.waitForURL(`**/${destination}`);
+    assert.equal(new URL(page.url()).pathname+new URL(page.url()).search,`/${destination}`);
+    await page.goBack();
+    await page.goBack();
     await page.locator('#restart').click();assert((await page.locator('#status').textContent()).startsWith('0手'));
+    assert(await page.locator('.next-games').isHidden());
     await page.goto(`${origin}/index.html`);
     await page.locator('.card').filter({hasText:'つぎの数は？'}).click();
     assert.equal(new URL(page.url()).pathname,'/play-series.html');
+    for(let i=0;i<5;i++){
+      assert(await page.locator('.next-games').isHidden());
+      await page.locator('.series-choice').first().click();
+      await page.locator('.series-next').click();
+    }
+    assert(await page.locator('.next-games').isVisible());
+    assert.equal(await page.locator('.next-games a').first().getAttribute('href'),'play-number.html');
+    await page.locator('#restart').click();
+    assert(await page.locator('.next-games').isHidden());
     await page.goto(`${origin}/index.html`);
     await page.locator('.card').filter({hasText:'たてよこシフト'}).click();
     assert.equal(new URL(page.url()).pathname,'/play-shift.html');

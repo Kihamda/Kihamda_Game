@@ -1857,6 +1857,15 @@ const gardenRequested=params.get('difficulty')||'normal',gardenVersion=params.ge
 const invalidLightsLink=lightsVersion!==null&&(!Object.hasOwn(lightsVersions,lightsRequested)||lightsVersions[lightsRequested]!==lightsVersion);
 const lightsBoards={"easy":[19,39,78,140,305,626,1252,2248,4880,10016,12544,20032,29184,35968,51200,58368],"normal":[122,184,209,229,261,344,364,410,430,499,539,559,582,688,729,749,781,848,868,975,1062,1103,1147,1165,1209,1232,1328,1369,1435,1478,1522,1562,1669,1713,1752,1959,2058,2135,2147,2197,2209,2300,2421,2487,2526,2538,2614,2717,2729,2752,2804,2848,2955,3083,3135,3170,3232,3357,3392,3678,4179,4396,4421,4465,4590,4614,4658,4719,4781,4804,4900,4941,4985,5007,5051,5074,5202,5510,5639,5683,5742,5804,5829,5905,6008,6074,6099,6119,6570,6784,6889,6996,7008,7062,7115,7167,7424,7912,7996,8290,8630,8707,8759,8798,8860,8949,8993,9032,9098,9175,9187,9315,9416,9500,9537,9589,9694,9730,9782,9823,9885,9920,9972,10004,10057,10109,10123,10175,10210,10468,10968,11020,11283,11303,11342,11404,11569,11674,11890,11993,12112,12132,12198,12239,12283,12310,12322,12415,12477,12500,12596,12637,12649,12703,12715,12738,12867,13116,13141,13153,13310,13335,13347,13438,13448,13500,13525,13569,13672,13738,13763,13815,13890,13952,14230,14500,14585,14660,14726,14811,14831,15290,15374,15443,15463,15564,15608,15660,15729,15922,16144,16484,16754,16945,17004,17171,17191,17230,17292,17420,17555,17575,17614,17658,17841,17924,17968,18075,18095,18118,18162,18361,18404,18646,18984,19075,19127,19178,19349,19400,19477,19489,19528,19580,19646,19715,19997,20009,20084,20098,20191,20203,20287,20310,20322,20384,20477,20496,20932,21521,21767,21811,21870,21912,21932,22354,22416,22624,22912,22964,23649,23838,23875,23927,24028,24040,24064,24354,24609,24648,24835,24887,24926,24988,25000,25152,25442,25504,25632,26100,26636,26705,26771,26791,26830,26926,26951,26995,27057,27096,27116,27378,27410,27728,27748,28036,28732,28757,28769,28926,28995,29236,29277,29289,29343,29355,29378,29462,29474,29567,29629,29846,30080,30312,30378,30403,30455,30600,30677,30906,31300,31344,31366,31451,31471,31632,31652,31737,32050,32300,32369,32526,32595,32615,32716,32940,33444,33798,33842,33883,33903,33988,34064,34169,34318,34362,34387,34407,34508,34673,34858,34883,34935,35048,35157,35350,35584,35871,35883,35906,36020,36061,36073,36157,36192,36246,36258,36351,36478,36488,36540,36565,36577,36803,37604,38002,38224,38419,38439,38478,38540,38705,38744,39584,39744,39796,40224,40418,40609,40648,40732,40835,40887,40926,41088,41312,41608,41832,42752,43058,43280,43474,43534,43603,43623,43665,43724,43820,43889,43911,43955,44014,44688,44708,44868,45248,45344,45768,46408,46912,47218,47280,47440,47460,47635,47655,47694,47756,47921,48305,48396,48531,48551,48590,48868,49138,49220,49286,49330,49371,49391,49490,49657,49681,49740,49806,49850,49875,49895,49927,49971,50030,50092,50161,50220,50704,50724,51140,51252,51293,51305,51359,51371,51394,51478,51490,51583,51645,51720,51772,51797,51809,51966,52035,52200,52328,52394,52419,52471,52693,52886,53120,53296,53712,53732,54232,54321,54547,54567,54606,54668,55154,55360,55650,55712,55841,56067,56119,56158,56220,56776,56864,57332,57448,57514,57539,57591,57813,58006,58420,58461,58473,58527,58539,58562,58646,58658,58751,58813,58848,58940,58965,58977,59134,59203,59368,59436,59920,60356,60484,60550,60635,60655,60754,60816,60921,60945,61114,61191,61235,61294,61356,61896,61984,62400,62452,62528,62818,63009,63048,63235,63287,63326,63388,63537,63763,63783,63822,63884,64100,64370,64560,64754,64996,65036,65171,65191,65230,65457,65496],"hard":[949,1823,1910,2013,2319,2906,3290,3493,3727,3771,3814,3846,3931,3993,4013,4331,5251,5354,5438,5463,5628,6233,6253,6319,6342,6479,6523,6712,7256,7276,7367,7411,7546,7608,7633,7653,7737,7826,8006,8173,8410,8551,8652,9241,9636,10398,10519,10531,10684,10721,10914,11126,11229,11510,11595,11939,12857,12946,13051,13188,13880,14126,14151,14316,14401,14654,14921,14973,15039,15074,15199,15211,15764,16087,16099,16234,16296,16321,16373,16565,16791,17033,17398,17748,18268,18483,18542,18764,18808,18830,18899,19026,19245,19899,19942,20586,20757,20926,21003,21055,21078,21193,21245,21277,21289,21471,21483,21611,22026,22078,22103,22165,22268,22312,22554,22885,23078,23119,23163,23181,23225,23248,23300,23344,23385,23405,23451,23471,23579,24186,24248,24273,24293,24519,24563,24816,25253,25336,25368,25690,25841,25893,25998,26127,26171,26317,26361,26393,26413,26480,26546,26587,26607,27159,27210,27639,27777,28158,28235,28287,28297,28349,28372,28384,28468,28509,28521,28575,28587,28610,28985,29074,29094,29179,29639,29742,29767,29811,29932,30033,30053,30226,30573,30815,30827,30996,31049,31101,31167,31799,31850,31900,31912,31937,31989,32138,32215,32227,32457,32694,32893,33078,33119,33131,33193,33308,33397,33598,33635,33697,33788,34241,34708,34761,35119,35309,35502,35527,35571,35706,35768,35793,35813,36646,36731,36925,37067,37119,37151,37163,37186,37238,37341,37353,37429,37468,37534,37655,37667,37706,37758,37857,38039,38051,38090,38273,38325,38646,38793,38948,38989,39033,39055,39099,39142,39259,39279,39321,39341,39408,39448,39642,39845,39973,40012,40056,40078,40167,40282,40473,40806,41061,41349,41581,41869,41997,42041,42150,42191,42235,42267,42287,42310,42416,42457,42477,42501,42650,42670,42695,42739,42874,42936,42961,42981,43146,43223,43370,44105,44157,44171,44223,44290,44383,44395,44445,44457,44480,44609,44862,45052,45093,45402,45509,45593,45613,45839,45883,45926,46029,46157,46223,46267,46290,46310,46489,46509,46576,46616,46661,46727,46771,46810,46830,46993,47013,47096,47306,47541,47862,47947,48009,48084,48096,48137,48331,48502,48641,48693,48732,48798,48919,48931,48970,49448,50324,50377,50429,50473,50548,50655,50667,50881,51068,51134,51655,52114,52242,52589,52655,52782,52807,52851,53048,53073,53093,53242,53322,53557,53791,53803,53878,53940,53981,54025,54077,54347,54409,54774,54814,54826,54903,54913,54965,55004,55048,55191,55203,55242,55354,55461,55770,55899,55961,56048,56294,56335,56379,56422,56525,56601,56621,56688,56754,56922,56984,57073,57125,57164,57230,57709,57775,57902,57927,57971,58092,58168,58193,58213,58259,58318,58362,59012,59193,59478,59540,59593,59645,59689,59778,59871,59883,60010,60072,60181,60284,60350,60478,61035,61398,61455,61499,61542,61584,61645,61721,61741,61808,62042,62104,62245,62609,62629,62744,62855,62899,62938,63129,63462,63563,63625,63712,63990,64030,64129,64181,64220,64407,64419,64458,64586,64821,64860,64926,65142,65289],"oni":[1632,4080,4137,4226,4500,5160,6148,6218,7173,7342,8216,8371,8462,10241,10293,10332,10570,10632,10761,14868,15106,16513,16604,16648,16803,16842,17673,18439,18705,18725,20673,21016,21140,21378,26214,28804,30008,32788,32841,33026,33061,33345,33546,33623,34962,36873,36948,37026,37377,37896,41016,42113,42130,44052,50562,52484,57362,60097],"kiwami":[17,1048577,32777,524297,65553,262161,2177,1048833,16777473,2097665,16781313,8421377,16842753,1310721,1026,32786,524306,2306,8450,8388866,16777730,5122,6146,264194,12290,20482,2101250,8392706,73730,270338,81922,8454146,1572866,36,516,131076,4132,4612,36868,528388,294916,196612,589828,393220,16392,1048616,2120,8264,2097224,5128,263176,6152,67592,264200,12296,20488,2101256,8392712,73736,16809992,2359304,16777232,8388656,1048656,16777296,8336,1052688,16842768,1310736,2621456,4256,65696,262304,131360,524576,4194592,4640,135200,528416,4198432,196640,589856,393248,9437216,18874400,64,32960,524480,4194496,33344,131648,4194880,18496,8390720,266304,2105408,8396864,2113600,163904,655424,17825856,131200,4194432,33152,524672,4194688,4736,66176,262784,36992,528512,295040,589952,256,9472,8389888,2099456,8390912,69888,2105600,164096,655616,17826048,37376,135680,4198912,295424,197120,393728,9437696,18874880,9216,2098176,2102272,8393728,271360,10240,18432,2103296,8394752,83968,8456192,1181696,2361344,4096,2109440,8400896,2117632,8409088,167936,561152,4231168,659456,4722688,8462336,16916480,2367488,8404992,4227072,65536,262144,4718592,17825792]};
 const id = document.body.dataset.game || params.get('game');
+const relatedGames = {
+  three:['code','balance'], number:['series','balance'], mirror:['garden','lights'],
+  series:['number','sum'], shift:['slide','swap'], swap:['sum','shift'],
+  balance:['code','number'], code:['balance','memory'], recall:['memory','order'],
+  timing:['order','dodge'], circuit:['path','lights'], lights:['circuit','garden'],
+  memory:['recall','mirror'], order:['recall','timing'], dodge:['timing','order'],
+  sum:['swap','garden'], slide:['shift','sort'], garden:['sum','mirror'],
+  path:['circuit','sort'], sort:['slide','path']
+};
 const board = document.querySelector('#board'), status = document.querySelector('#status'), announcement = document.querySelector('#announcement');
 const title = document.querySelector('#title'), instructions = document.querySelector('#instructions');
 const category = document.querySelector('#category'), controls = document.querySelector('#controls'), record = document.querySelector('#record'), copyResult = document.querySelector('#copy-result'), copyFeedback = document.querySelector('#copy-feedback');
@@ -3340,6 +3349,162 @@ module.exports={parseSortImport};
 
 }},cache={};function require(id){if(cache[id])return cache[id].exports;if(!sources[id])throw Error('missing '+id);const module={exports:{}};cache[id]=module;sources[id](require,module,module.exports);return module.exports}return {capture:require('./idb-versioned-capture-prototype.cjs').captureVersioned,createParser:generate=>(id,snapshot)=>require('./sort-import-parser-prototype.cjs').parseSortImport(id,snapshot,generate)}})();
 
+// Result navigation follows the result status and never changes saved progress.
+const nextGames = document.createElement('section');
+nextGames.className = 'next-games';
+nextGames.hidden = true;
+nextGames.setAttribute('aria-labelledby', 'next-games-title');
+const nextTitle = document.createElement('h2');
+nextTitle.id = 'next-games-title';
+nextTitle.textContent = '次に遊ぶなら';
+const nextLinks = document.createElement('div');
+nextLinks.className = 'next-games-links';
+for (const game of Object.hasOwn(relatedGames, id) ? relatedGames[id] : []) {
+  const link = document.createElement('a');
+  link.href = document.body.dataset.game ? `play-${game}.html` : `game.html?game=${game}`;
+  link.textContent = `${gameCatalog[game].title} →`;
+  nextLinks.append(link);
+}
+const tomorrow = document.createElement('p');
+tomorrow.textContent = '日替わりパズルは明日も新しい問題で遊べるよ。';
+const dailyOrder = ['swap','balance','circuit','lights','garden','sum','path','sort'];
+const dailyIndex = dailyOrder.indexOf(id);
+const dailyLink = document.createElement('a');
+function setDailyLink(game, label) {
+  const query = ['swap','balance','lights','sort'].includes(game) ? 'mode=daily' : '';
+  dailyLink.href = document.body.dataset.game
+    ? `play-${game}.html${query ? `?${query}` : ''}`
+    : `game.html?game=${game}${query ? `&${query}` : ''}`;
+  dailyLink.textContent = `${label}：${gameCatalog[game].title} →`;
+}
+// Older progress is ignored only when the game's own parser validates it.
+async function findUntouchedDaily() {
+  const candidates = dailyOrder.filter(game => game !== id);
+  const date = todayInTokyo();
+  try {
+    const parsers = {
+      circuit: circuitRecoveryModules.createParser(),
+      lights: lightsRecoveryModules.createParser(),
+      garden: gardenRecoveryModules.createParser(),
+      sum: recoveryModules.createParser({sum:generateFiveSum}),
+      path: pathRecoveryModules.createParser({pathLevels,pathGenerator:generatePathPuzzle}),
+      sort: sortRecoveryModules.createParser(generateTrialSortPuzzle),
+    };
+    function validPastSession(game, key, raw) {
+      const match = game === 'swap'
+        ? key.match(/^kihamda-swap-v1-(easy|normal|hard|oni|kiwami)-daily(?:-previous)?$/)
+        : key.match(/^kihamda-balance-daily-v1-(easy|normal|hard|oni|kiwami)(?:-previous)?$/);
+      if (!match) return false;
+      try {
+        const value=JSON.parse(raw), day=value?.date, time=Date.parse(`${day}T00:00:00Z`);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(time) || new Date(time).toISOString().slice(0,10)!==day || day>=date) return false;
+        const latest = game==='swap' ? `kihamda-swap-v1-${match[1]}-daily` : `kihamda-balance-daily-v1-${match[1]}`;
+        const readonly={getItem:name=>name===latest?raw:null,setItem(){throw Error('read only')},removeItem(){throw Error('read only')}};
+        const session=game==='swap' ? swapFive.makeSession(readonly,match[1],{date:day}) : makeBalanceSession(readonly,match[1],{date:day});
+        const result=session.load();
+        return result.ok && !result.warning;
+      } catch (_) { return false; }
+    }
+    for (let i=0; i<localStorage.length; i++) {
+      const key=localStorage.key(i);
+      for (const game of candidates) {
+        const resultPrefix=`kihamda-daily-result-v1-${game}-`;
+        if (key?.startsWith(resultPrefix)) {
+          const resultDate=key.slice(resultPrefix.length);
+          const time=Date.parse(`${resultDate}T00:00:00Z`);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(resultDate) && Number.isFinite(time) && new Date(time).toISOString().slice(0,10)===resultDate && resultDate<date) {
+            let result;
+            try { result=JSON.parse(localStorage.getItem(key)); } catch (_) { result=null; }
+            if (Number.isSafeInteger(result) && result>=0 && (game==='swap' || result<=1)) continue;
+          }
+        }
+        if ((game==='swap' || game==='balance') && validPastSession(game,key,localStorage.getItem(key))) continue;
+        const progressMatch = key?.match(/^kihamda-daily-(.+-v[23])(?:-previous)?$/);
+        if (progressMatch && parsers[game] && progressMatch[1].startsWith(`${game}-`)) {
+          const base = `kihamda-daily-${progressMatch[1]}`;
+          const parsed = parsers[game](progressMatch[1], [localStorage.getItem(base), localStorage.getItem(`${base}-previous`)]);
+          if (parsed.state === 'ready' && parsed.records.every(record => record.date < date)) continue;
+        }
+        if (key?.startsWith(`kihamda-daily-${game}`) || key?.startsWith(`kihamda-daily-result-v1-${game}-`) ||
+            (game==='swap' && /^kihamda-swap-v1-.*-daily(?:-previous)?$/.test(key)) ||
+            (game==='balance' && /^kihamda-balance-(?:daily-v1-|v1-.*-\d{4}-\d{2}-\d{2})/.test(key))) {
+          candidates.splice(candidates.indexOf(game),1);
+        }
+      }
+    }
+    if (!candidates.length) return null;
+    if (typeof indexedDB.databases !== 'function') return null;
+    const databases=await indexedDB.databases();
+    if (databases.some(item=>item.name==='kihamda-games-daily')) {
+      const keys=await new Promise((resolve,reject)=>{
+        const request=indexedDB.open('kihamda-games-daily');
+        let timedOut=false;
+        const timer=setTimeout(()=>{timedOut=true;reject(Error('database timeout'))},3000);
+        request.onupgradeneeded=()=>request.transaction.abort();
+        request.onerror=()=>{clearTimeout(timer);reject(request.error)};
+        request.onsuccess=()=>{
+          const db=request.result;
+          if (timedOut) {db.close();return}
+          try {
+            const tx=db.transaction('games','readonly'), store=tx.objectStore('games'), keys=store.getAllKeys(), entries=[];
+            keys.onsuccess=()=>{
+              for (const key of keys.result) {
+                if (typeof key!=='string' || !candidates.some(game=>key===game || key.startsWith(`${game}-`))) continue;
+                const request=store.get(key);
+                request.onsuccess=()=>entries.push([key,request.result]);
+              }
+            };
+            tx.oncomplete=()=>{clearTimeout(timer);db.close();resolve(entries)};
+            tx.onabort=tx.onerror=()=>{clearTimeout(timer);db.close();reject(tx.error)};
+          } catch(error) {clearTimeout(timer);db.close();reject(error)}
+        };
+      });
+      for (const [key,records] of keys) {
+        if (typeof key!=='string') continue;
+        const game=candidates.find(item=>key===item || key.startsWith(`${item}-`));
+        if (!game) continue;
+        const parser=parsers[game];
+        let validPast=false;
+        if (parser && Array.isArray(records) && records.length<=2) {
+          const parsed=parser(key, [records[0]===undefined?null:JSON.stringify(records[0]), records[1]===undefined?null:JSON.stringify(records[1])]);
+          validPast=parsed.state==='ready' && parsed.records.every(record=>record.date<date);
+        }
+        if (!validPast) candidates.splice(candidates.indexOf(game),1);
+      }
+    }
+    return dailyOrder.slice(dailyIndex+1).concat(dailyOrder.slice(0,dailyIndex)).find(game=>candidates.includes(game)) ?? null;
+  } catch (_) { return null; }
+}
+const dailyLinks = document.createElement('div');
+dailyLinks.className = 'next-games-links next-daily';
+if (dailyIndex !== -1) setDailyLink(dailyOrder[(dailyIndex+1)%dailyOrder.length], 'ほかの今日のパズル');
+dailyLinks.append(dailyLink);
+nextGames.append(nextTitle, nextLinks, dailyLinks, tomorrow);
+document.querySelector('#controls').after(nextGames);
+const pathGuide = document.querySelector('#path-guide');
+if (pathGuide && id === 'path') pathGuide.hidden = false;
+const gardenGuide = document.querySelector('#garden-guide');
+if (gardenGuide && id === 'garden') gardenGuide.hidden = false;
+let dailyLookup = 0;
+function updateNextGames() {
+  const result = status.textContent;
+  const cleared = /^(クリア！|ゴール！|正解！|あなたの勝ち！|[○×]の勝ち)/.test(result)
+    || (id === 'series' && /^[0-5] \/ 5問正解$/.test(result))
+    || (id === 'timing' && /　完了・差の合計 /.test(result));
+  nextGames.hidden = !cleared || !Object.hasOwn(relatedGames, id);
+  const isDaily = dailyIndex !== -1 && category.textContent.startsWith('今日のパズル');
+  dailyLinks.hidden = tomorrow.hidden = !isDaily;
+  const lookup=++dailyLookup;
+  if (cleared && isDaily) {
+    setDailyLink(dailyOrder[(dailyIndex+1)%dailyOrder.length], 'ほかの今日のパズル');
+    const lookupDate=todayInTokyo();
+    findUntouchedDaily().then(game=>{
+      if (lookup===dailyLookup && lookupDate===todayInTokyo() && game) setDailyLink(game, 'まだ記録のない今日のパズル');
+    });
+  }
+}
+new MutationObserver(updateNextGames).observe(status, {childList:true, characterData:true, subtree:true});
+new MutationObserver(updateNextGames).observe(category, {childList:true, characterData:true, subtree:true});
 start();
 
 function pathFiveVolatile(reset) {

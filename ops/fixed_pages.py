@@ -21,6 +21,12 @@ def fixed_pages(site, release):
         title = html.escape(metadata['title'], quote=True)
         instructions = html.escape(metadata['instructions'], quote=True)
         page = template.replace('<body>', f'<body data-game="{game}">')
+        for guide in ('path', 'garden'):
+            opening = f'<section id="{guide}-guide" class="game-guide" hidden>'
+            if game == guide:
+                page = page.replace(opening, opening.replace(' hidden>', '>'))
+            else:
+                page = re.sub(re.escape(opening) + r'.*?</section>', '', page, flags=re.DOTALL)
         page = page.replace('<title>ゲーム | Kihamda Games</title>',
                             f'<title>{title} | Kihamda Games</title>')
         page = page.replace('<h1 id="title">ゲーム</h1>', f'<h1 id="title">{title}</h1>')
