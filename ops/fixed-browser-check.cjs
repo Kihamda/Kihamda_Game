@@ -22,13 +22,131 @@ const server = http.createServer((req, res) => {
     async function checkIcon(){const icon=await page.locator('link[rel=icon]').getAttribute('href');assert(icon.startsWith('data:image/svg+xml,'));assert(await page.evaluate(async url=>{const svg=new DOMParser().parseFromString(await (await fetch(url)).text(),'image/svg+xml');return svg.documentElement.localName==='svg'&&!!svg.querySelector('rect')&&!!svg.querySelector('path')},icon));}
     await page.clock.install({time:new Date('2026-10-30T03:00:00Z')});
     await page.goto(`${origin}/index.html`);
-    await page.evaluate(()=>{localStorage.setItem('kihamda-daily-clear-v1-swap-2026-10-30','1');localStorage.setItem('kihamda-daily-clear-v1-path-2026-10-29','1');localStorage.setItem('kihamda-daily-clear-v1-sort-2026-10-28','1');localStorage.setItem('kihamda-daily-clear-v1-balance-2026-10-30','broken');});
+    await page.evaluate(()=>{localStorage.setItem('kihamda-daily-clear-v1-swap-2026-10-30','1');localStorage.setItem('kihamda-daily-clear-v1-path-2026-10-29','1');localStorage.setItem('kihamda-daily-clear-v1-sort-2026-10-28','1');localStorage.setItem('kihamda-daily-clear-v1-balance-2026-10-30','broken');localStorage.setItem('kihamda-daily-result-v1-swap-2026-10-30','3');localStorage.setItem('kihamda-daily-result-v1-balance-2026-10-30','1');localStorage.setItem('kihamda-daily-lights',JSON.stringify({date:'2026-10-30',cells:Array(16).fill(false),moves:1}));});
+    const legacyBefore=await page.evaluate(()=>JSON.stringify({...localStorage}));
     for (const width of [375,1280]) {
       await page.setViewportSize({width,height:800});await page.goto(`${origin}/index.html`);
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 1 / 8 クリア　連続クリア 3日');
-      assert.equal(await page.locator('.daily-badge').count(),1);
+      assert.equal(await page.locator('.daily-summary').textContent(),'今日 3 / 8 クリア　連続クリア 3日');
+      assert.equal(await page.locator('.daily-badge').count(),3);
       assert((await page.locator('.daily-link').first().innerText()).includes('クリア済み'));
+      assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),legacyBefore);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.evaluate(()=>{localStorage.removeItem('kihamda-daily-result-v1-balance-2026-10-30');localStorage.setItem('kihamda-daily-balance',JSON.stringify({date:'2026-10-30',pairs:[[0,1]],answer:[3,1,0,2],count:1,finished:true}));});
+    const balanceBefore=await page.evaluate(()=>JSON.stringify({...localStorage}));
+    await page.reload();
+    assert.equal(await page.locator('.daily-summary').textContent(),'今日 3 / 8 クリア　連続クリア 3日');
+    assert((await page.locator('.daily-link').nth(1).innerText()).includes('クリア済み'));
+    assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),balanceBefore);
+    await page.goto(`${origin}/play-garden.html`);
+    const legacyGardenSolution=await page.evaluate(()=>generateLegacyGarden('2026-10-30'));
+    const garden={date:'2026-10-30',cells:Array.from({length:16},(_,i)=>Boolean((legacyGardenSolution>>i)&1)),moves:5};
+    await page.evaluate(value=>localStorage.setItem('kihamda-daily-garden',JSON.stringify(value)),garden);
+    const beforeGarden=await page.evaluate(()=>JSON.stringify({...localStorage}));
+    for(const width of [375,1280]) {
+      await page.setViewportSize({width,height:800});await page.goto(`${origin}/index.html`);
+      assert.equal(await page.locator('.daily-summary').textContent(),'今日 4 / 8 クリア　連続クリア 3日');
+      assert((await page.locator('.daily-link').nth(4).innerText()).includes('クリア済み'));
+      assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeGarden);
+    }
+    await page.evaluate(()=>localStorage.setItem('kihamda-daily-circuit',JSON.stringify({date:'2026-10-30',turns:Array(9).fill(0),moves:5})));
+    const beforeCircuit=await page.evaluate(()=>JSON.stringify({...localStorage}));
+    for(const width of [375,1280]) {
+      await page.setViewportSize({width,height:800});await page.goto(`${origin}/index.html`);
+      assert.equal(await page.locator('.daily-summary').textContent(),'今日 5 / 8 クリア　連続クリア 3日');
+      assert((await page.locator('.daily-link').nth(2).innerText()).includes('クリア済み'));
+      assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeCircuit);
+    }
+    await page.goto(`${origin}/play-sort.html?mode=daily`);
+    const sortActions=await page.evaluate(()=>{
+      const initial=generateDailySortPuzzle(2026,10,30),queue=[[initial,[]]],seen=new Set([JSON.stringify(initial)]);
+      for(let i=0;i<queue.length;i++){
+        const [tubes,actions]=queue[i];
+        if(tubes.every(t=>!t.length||t.length===3&&t.every(c=>c===t[0])))return actions;
+        for(let from=0;from<4;from++)for(let to=0;to<4;to++){
+          if(from===to||!tubes[from].length||tubes[to].length===3||tubes[to].length&&tubes[to].at(-1)!==tubes[from].at(-1))continue;
+          const next=tubes.map(t=>[...t]);next[to].push(next[from].pop());const key=JSON.stringify(next);
+          if(!seen.has(key)){seen.add(key);queue.push([next,[...actions,[from,to]]]);}
+        }
+      }
+      return null;
+    });
+    assert(sortActions);
+    await page.evaluate(actions=>localStorage.setItem('kihamda-daily-sort',JSON.stringify({date:'2026-10-30',actions})),sortActions);
+    const beforeSort=await page.evaluate(()=>JSON.stringify({...localStorage}));
+    for(const width of [375,1280]) {
+      await page.setViewportSize({width,height:800});await page.goto(`${origin}/index.html`);
+      assert.equal(await page.locator('.daily-summary').textContent(),'今日 6 / 8 クリア　連続クリア 3日');
+      assert((await page.locator('.daily-link').nth(7).innerText()).includes('クリア済み'));
+      assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeSort);
+    }
+    await page.evaluate(async()=>{
+      localStorage.clear();const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('kihamda-games-daily',1);r.onupgradeneeded=()=>r.result.createObjectStore('games');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+      await new Promise(resolve=>{const tx=db.transaction('games','readwrite'),store=tx.objectStore('games');store.put([{date:'2026-10-30',turns:Array(9).fill(0),moves:5}],'circuit');store.put([{date:'2026-10-30',cells:Array(25).fill(false),moves:8}],'lights-kiwami-v2');tx.oncomplete=resolve});db.close();
+    });
+    for(const width of [375,1280]) {
+      await page.setViewportSize({width,height:800});await page.goto(`${origin}/index.html`);
+      await page.waitForFunction(()=>document.querySelector('.daily-summary').textContent==='今日 2 / 8 クリア　連続クリア 1日');
+      assert((await page.locator('.daily-link').nth(2).innerText()).includes('クリア済み'));
+      assert((await page.locator('.daily-link').nth(3).innerText()).includes('クリア済み'));
+      assert.equal(await page.evaluate(()=>localStorage.length),0);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.evaluate(async()=>{await new Promise((resolve,reject)=>{const r=indexedDB.deleteDatabase('kihamda-games-daily');r.onsuccess=resolve;r.onerror=()=>reject(r.error)});});
+    await page.goto(`${origin}/play-path.html`);
+    const legacyPuzzles=await page.evaluate(()=>{
+      const path=generatePathPuzzle(2026,10,30),sum=generateSumPuzzle(2026,10,30);let chosen;
+      for(let i=0;i<9;i++)for(let j=i+1;j<9;j++)for(let k=j+1;k<9;k++)if(sum.values[i]+sum.values[j]+sum.values[k]===sum.target)chosen=[i,j,k];
+      return {path:{date:'2026-10-30',route:path.solution,moves:15},sum:{date:'2026-10-30',cells:sum.values.map((_,i)=>chosen.includes(i)),moves:3}};
+    });
+    await page.evaluate(records=>{for(const [game,record] of Object.entries(records))localStorage.setItem(`kihamda-daily-${game}`,JSON.stringify(record));},legacyPuzzles);
+    const beforeLegacyPuzzles=await page.evaluate(()=>JSON.stringify({...localStorage}));
+    for(const width of [375,1280]) {
+      await page.setViewportSize({width,height:800});await page.goto(`${origin}/index.html`);
+      assert.equal(await page.locator('.daily-summary').textContent(),'今日 2 / 8 クリア　連続クリア 1日');
+      assert.equal(await page.locator('.daily-badge').count(),2);
+      assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeLegacyPuzzles);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.evaluate(()=>{localStorage.clear();localStorage.setItem('kihamda-daily-circuit-easy-v2',JSON.stringify({date:'2026-10-30',turns:Array(9).fill(0),moves:2}));});
+    const beforeEasyCircuit=await page.evaluate(()=>JSON.stringify({...localStorage}));
+    for(const width of [375,1280]) {
+      await page.setViewportSize({width,height:800});await page.goto(`${origin}/index.html`);
+      assert.equal(await page.locator('.daily-summary').textContent(),'今日 1 / 8 クリア　連続クリア 1日');
+      assert((await page.locator('.daily-link').nth(2).innerText()).includes('クリア済み'));
+      assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeEasyCircuit);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    for(const id of ['circuit-normal-v3','circuit-linked-v2']) {
+      await page.evaluate(id=>{localStorage.clear();localStorage.setItem(`kihamda-daily-${id}`,JSON.stringify({date:'2026-10-30',turns:Array(9).fill(0),moves:3}));},id);
+      const before=await page.evaluate(()=>JSON.stringify({...localStorage}));
+      for(const width of [375,1280]) {
+        await page.setViewportSize({width,height:800});await page.goto(`${origin}/index.html`);
+        assert.equal(await page.locator('.daily-summary').textContent(),'今日 1 / 8 クリア　連続クリア 1日');
+        assert((await page.locator('.daily-link').nth(2).innerText()).includes('クリア済み'));
+        assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),before);
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      }
+    }
+    for(const [mode,id,size] of [['oni','circuit-oni-v2',4],['kiwami','circuit-kiwami-v2',5]]) {
+      await page.goto(`${origin}/play-circuit.html`);
+      const fixtures=JSON.parse(require('fs').readFileSync('ops/circuit-fixtures.json','utf8'));
+      const record=await page.evaluate(({size,fixtures})=>{
+        const day=Math.floor(Date.UTC(2026,9,30)/86400000),index=((day+73*Math.floor(day/256))%256+256)%256,turns=Array(size*size).fill(0);
+        fixtures[size][index].presses.forEach((count,i)=>{for(const j of [i,...[-size,size,...(i%size?[-1]:[]),...(i%size<size-1?[1]:[])].map(d=>i+d).filter(j=>j>=0&&j<size*size)])turns[j]=(turns[j]+count)%4;});
+        const puzzle=generateHighCircuitPuzzle(2026,10,30,size);
+        if(!circuitSolved(puzzle.masks.map((mask,i)=>rotateCircuit(mask,turns[i])),size,puzzle.start,puzzle.end))throw Error('invalid solved fixture');
+        return {date:'2026-10-30',turns,moves:3};
+      },{size,fixtures});
+      await page.evaluate(({id,record})=>{localStorage.clear();localStorage.setItem(`kihamda-daily-${id}`,JSON.stringify(record));},{id,record});
+      const before=await page.evaluate(()=>JSON.stringify({...localStorage}));
+      for(const width of [375,1280]) {
+        await page.setViewportSize({width,height:800});await page.goto(`${origin}/index.html`);
+        assert.equal(await page.locator('.daily-summary').textContent(),'今日 1 / 8 クリア　連続クリア 1日');
+        assert((await page.locator('.daily-link').nth(2).innerText()).includes('クリア済み'));
+        assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),before);
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      }
     }
     await page.evaluate(()=>localStorage.clear());
     for(const width of [320,375,1280]) {
@@ -101,11 +219,13 @@ const server = http.createServer((req, res) => {
     });
     assert.notEqual(gardenSolution,null);
     await page.evaluate(()=>localStorage.setItem('kihamda-daily-sum-normal-v2', JSON.stringify({date:'2026-01-01',moves:0})));
+    await page.evaluate(()=>localStorage.setItem(`kihamda-daily-clear-v1-path-${todayInTokyo()}`,'1'));
     for(let i=0;i<16;i++)if((gardenSolution>>i)&1){await page.locator('#board button').nth(i).click();await page.waitForFunction(()=>!document.querySelector('#restart').disabled)}
     const dailyLink=page.locator('.next-daily a');
     assert(await dailyLink.isVisible());
     await page.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
     assert.notEqual(await dailyLink.getAttribute('href'),'play-sum.html');
+    assert.notEqual(await dailyLink.getAttribute('href'),'play-path.html');
     const destination=await dailyLink.getAttribute('href');
     assert.equal(await page.evaluate(()=>localStorage.getItem('kihamda-daily-sum-normal-v2')), '{"date":"2026-01-01","moves":0}');
     await dailyLink.focus();await page.keyboard.press('Enter');

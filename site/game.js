@@ -3391,6 +3391,11 @@ async function findUntouchedDaily() {
   const candidates = dailyOrder.filter(game => game !== id);
   const date = todayInTokyo();
   try {
+    for (const game of [...candidates]) {
+      if (localStorage.getItem(`kihamda-daily-clear-v1-${game}-${date}`) === '1') {
+        candidates.splice(candidates.indexOf(game), 1);
+      }
+    }
     const parsers = {
       circuit: circuitRecoveryModules.createParser(),
       lights: lightsRecoveryModules.createParser(),
