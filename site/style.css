@@ -296,3 +296,5 @@ header>a,footer a{display:inline-flex;align-items:center;justify-content:center;
 .path-archive{min-height:44px;margin:8px 0;padding:8px 14px;border:2px solid #29243e;border-radius:12px;background:white;color:#24233a;font-weight:700;cursor:pointer}.path-archive:focus-visible{outline:3px solid #5323a3;outline-offset:3px}
 
 .game-guide{margin:32px 0 0;padding:20px;border-radius:16px;background:#fff;color:#29243e;line-height:1.7}.game-guide[hidden]{display:none}.game-guide h2{font-size:1.2rem;margin:0 0 12px}.game-guide h3{font-size:1rem;margin:20px 0 6px}.game-guide p,.game-guide ul{margin:0}.game-guide ul{padding-left:1.5em}.game-guide li+li{margin-top:6px}
+
+.daily-summary{margin:0 0 4px;font-weight:800}.daily-note{margin:0 0 10px;font-size:.8rem}.daily-link{flex-wrap:wrap;gap:4px}.daily-badge{padding:2px 7px;border-radius:999px;background:#fff;color:#29243e;font-size:.72rem;white-space:nowrap}

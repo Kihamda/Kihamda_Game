@@ -20,6 +20,17 @@ const server = http.createServer((req, res) => {
     assert(staticGarden.includes('<section id="garden-guide" class="game-guide">'));
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     async function checkIcon(){const icon=await page.locator('link[rel=icon]').getAttribute('href');assert(icon.startsWith('data:image/svg+xml,'));assert(await page.evaluate(async url=>{const svg=new DOMParser().parseFromString(await (await fetch(url)).text(),'image/svg+xml');return svg.documentElement.localName==='svg'&&!!svg.querySelector('rect')&&!!svg.querySelector('path')},icon));}
+    await page.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+    await page.goto(`${origin}/index.html`);
+    await page.evaluate(()=>{localStorage.setItem('kihamda-daily-clear-v1-swap-2026-10-30','1');localStorage.setItem('kihamda-daily-clear-v1-path-2026-10-29','1');localStorage.setItem('kihamda-daily-clear-v1-sort-2026-10-28','1');localStorage.setItem('kihamda-daily-clear-v1-balance-2026-10-30','broken');});
+    for (const width of [375,1280]) {
+      await page.setViewportSize({width,height:800});await page.goto(`${origin}/index.html`);
+      assert.equal(await page.locator('.daily-summary').textContent(),'今日 1 / 8 クリア　連続クリア 3日');
+      assert.equal(await page.locator('.daily-badge').count(),1);
+      assert((await page.locator('.daily-link').first().innerText()).includes('クリア済み'));
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.evaluate(()=>localStorage.clear());
     for(const width of [320,375,1280]) {
       await page.setViewportSize({width,height:800});await page.goto(`${origin}/index.html`);await checkIcon();
       assert.equal(await page.title(),'無料ブラウザゲーム | Kihamda Games');
@@ -93,7 +104,7 @@ const server = http.createServer((req, res) => {
     for(let i=0;i<16;i++)if((gardenSolution>>i)&1){await page.locator('#board button').nth(i).click();await page.waitForFunction(()=>!document.querySelector('#restart').disabled)}
     const dailyLink=page.locator('.next-daily a');
     assert(await dailyLink.isVisible());
-    await page.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('まだ記録のない'));
+    await page.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
     assert.notEqual(await dailyLink.getAttribute('href'),'play-sum.html');
     const destination=await dailyLink.getAttribute('href');
     assert.equal(await page.evaluate(()=>localStorage.getItem('kihamda-daily-sum-normal-v2')), '{"date":"2026-01-01","moves":0}');
