@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const element=()=>({classList:{remove(){}},style:{},replaceChildren(){},setAttribute(){},addEventListener(){}}),elements=new Map();
-const context={URLSearchParams,location:{search:'?game=unknown'},document:{body:{dataset:{},classList:{remove(){}}},querySelector(s){if(!elements.has(s))elements.set(s,element());return elements.get(s)}}};
+const element=()=>({classList:{remove(){}},style:{},replaceChildren(){},append(){},after(){},setAttribute(){},addEventListener(){}}),elements=new Map();
+const context={URLSearchParams,MutationObserver:class{observe(){}},location:{search:'?game=unknown'},document:{createElement:element,body:{dataset:{},classList:{remove(){}}},querySelector(s){if(!elements.has(s))elements.set(s,element());return elements.get(s)}}};
 vm.runInNewContext(fs.readFileSync('site/game.js','utf8'),context);
 const fixtures=JSON.parse(fs.readFileSync('ops/circuit-fixtures.json','utf8'));
 for(const mode of ['normal','hard','4','5']) {
