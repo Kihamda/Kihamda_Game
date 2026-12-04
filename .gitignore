@@ -1,0 +1,16 @@
+# Local preview & verification outputs
+/preview/
+/artifacts/
+/.tmp-preview/
+/*-preview*/
+/*-turn*/
+/final-*/
+/build-*/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

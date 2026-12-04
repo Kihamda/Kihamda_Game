@@ -4,12 +4,14 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 // Load the actual browser script with an unknown game, then call its generator.
-const element = () => ({classList: {remove() {}}, style: {}, replaceChildren() {}, setAttribute() {}, addEventListener() {}});
+const element = () => ({classList: {remove() {}}, style: {}, replaceChildren() {}, append() {}, after() {}, setAttribute() {}, addEventListener() {}});
 const elements = new Map();
 const context = {
   URLSearchParams,
+  MutationObserver: class { observe() {} },
   location: {search: '?game=unknown'},
   document: {
+    createElement: element,
     body: {dataset: {}, classList: {remove() {}}},
     querySelector(selector) {
       if (!elements.has(selector)) elements.set(selector, element());

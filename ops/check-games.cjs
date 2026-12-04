@@ -12,7 +12,7 @@ function run(game) {
   }
   const els=Object.fromEntries(['board','status','announcement','title','instructions','category','controls','record','copy-result','copy-feedback','left','right','restart'].map(x=>[x,new Element()]));
   const document={body:Object.assign(new Element(),{dataset:{}}),querySelector:s=>els[s.slice(1)],createElement:()=>new Element(),addEventListener(){},removeEventListener(){},title:''};
-  const context={document,window:{addEventListener(){},removeEventListener(){}},location:{search:'?game='+game},URLSearchParams,performance:{now:()=>1234},setTimeout,clearTimeout,requestAnimationFrame:()=>1,cancelAnimationFrame(){},Math};
+  const context={document,window:{addEventListener(){},removeEventListener(){}},location:{search:'?game='+game},URLSearchParams,performance:{now:()=>1234},setTimeout,clearTimeout,requestAnimationFrame:()=>1,cancelAnimationFrame(){},MutationObserver:class {observe(){}},Math};
   vm.runInNewContext(catalog + '\n' + source,context); return els;
 }
 for(const name of ['lights','memory','order','dodge']){
