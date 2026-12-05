@@ -21,7 +21,7 @@ def fixed_pages(site, release):
         title = html.escape(metadata['title'], quote=True)
         instructions = html.escape(metadata['instructions'], quote=True)
         page = template.replace('<body>', f'<body data-game="{game}">')
-        for guide in ('path', 'garden', 'circuit', 'sum', 'sort'):
+        for guide in ('path', 'garden', 'circuit', 'sum', 'sort', 'balance', 'swap', 'lights', 'three', 'number', 'mirror', 'series', 'shift', 'slide', 'memory', 'code', 'recall'):
             opening = f'<section id="{guide}-guide" class="game-guide" hidden>'
             if game == guide:
                 page = page.replace(opening, opening.replace(' hidden>', '>'))
