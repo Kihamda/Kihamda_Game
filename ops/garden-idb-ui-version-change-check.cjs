@@ -2,10 +2,12 @@ const {chromium} = require('playwright');
 const {execFileSync} = require('child_process');
 const http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert/strict');
 const oldScript = execFileSync('git', ['show', 'cbbcf05:site/game.js']);
+const oldHtml = execFileSync('git', ['show', 'cbbcf05:site/game.html']);
 const root = path.resolve(process.env.SITE_DIR || 'site'), oldRoot = path.resolve('site');
 const fixed = process.env.RECOVERY_FIXED === '1';
 const server = http.createServer((req, res) => {
   let name = new URL(req.url, 'http://localhost').pathname;
+  if (name === '/old/game.html') return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(oldHtml);
   if (name === '/old/game.js') return res.writeHead(200, {'Content-Type':'text/javascript'}).end(oldScript);
   const old = name.startsWith('/old/'); if (old) name = name.slice(4);
   const base = old ? oldRoot : root, file = path.resolve(base, '.' + name);

@@ -78,10 +78,14 @@ class DeployTest(unittest.TestCase):
         self.assertIn(b'/play-lights.html', ftp.files['sitemap.xml'])
         self.assertIn(b'/site-info.html', ftp.files['sitemap.xml'])
         self.assertIn(b'href="/site-info.html"', ftp.files['index.html'])
+        self.assertIn(f'/kg-releases/{SHA}/garden-levels.json'.encode(), ftp.files['index.html'])
+        self.assertIn(f'/kg-releases/{SHA}/sum-levels.json'.encode(), ftp.files['index.html'])
+        self.assertIn(f'/kg-releases/{SHA}/path-levels.json'.encode(), ftp.files['index.html'])
+        self.assertIn(f'/kg-releases/{SHA}/sort-levels.json'.encode(), ftp.files['index.html'])
         self.assertIn('site-info.html', ftp.files)
         self.assertEqual(ftp.files['ads.txt'], (ROOT / 'site' / 'ads.txt').read_bytes())
         self.assertNotIn(f'kg-releases/{SHA}/ads.txt', ftp.files)
-        for name in ('index.html', 'game.html', 'catalog.js', 'game.js', 'style.css', 'about.html'):
+        for name in ('index.html', 'game.html', 'catalog.js', 'game.js', 'garden-levels.json', 'sum-levels.json', 'path-levels.json', 'sort-levels.json', 'style.css', 'about.html'):
             self.assertIn(f'kg-releases/{SHA}/{name}', ftp.files)
             self.assertIn(('store', f'kg-releases/{SHA}/{name}'), ftp.events[:-1])
         self.assertEqual(ftp.events[-1][1], 'sitemap.xml')
