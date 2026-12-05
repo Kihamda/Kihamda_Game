@@ -12,7 +12,7 @@ preview = parser.parse_args().output
 release = 'a' * 40
 assets = preview / 'kg-releases' / release
 assets.mkdir(parents=True, exist_ok=True)
-for name in ('style.css', 'catalog.js', 'game.js', 'about.html'):
+for name in ('style.css', 'catalog.js', 'swap-five.js', 'game.js', 'garden-levels.json', 'sum-levels.json', 'path-levels.json', 'sort-levels.json', 'about.html'):
     shutil.copyfile(site / name, assets / name)
 pages = fixed_pages(site, release)
 (preview / 'index.html').write_bytes(fixed_home(site, release, pages))

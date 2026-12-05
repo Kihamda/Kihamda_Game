@@ -15,7 +15,7 @@ if not re.fullmatch(r'[a-f0-9]{40}', commit):
     raise SystemExit('Invalid commit SHA')
 prefix = f'kg-releases/{commit}'
 source = Path('site')
-files = {name: (source / name).read_bytes() for name in ('game.html', 'catalog.js', 'game.js', 'style.css', 'about.html')}
+files = {name: (source / name).read_bytes() for name in ('game.html', 'catalog.js', 'swap-five.js', 'game.js', 'garden-levels.json', 'sum-levels.json', 'path-levels.json', 'sort-levels.json', 'style.css', 'about.html')}
 pages = fixed_pages(source, commit)
 home = fixed_home(source, commit, pages)
 files['index.html'] = home

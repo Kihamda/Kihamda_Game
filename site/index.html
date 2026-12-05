@@ -85,7 +85,7 @@ function generatePathPuzzle(year, month, dayOfMonth) {
         const db=request.result;
         try {
           const tx=db.transaction('games','readonly'), store=tx.objectStore('games'), result={};
-          for (const game of ['lights','balance','garden','circuit','sort','sum','path',...['easy','normal','hard','oni','kiwami'].map(mode=>`lights-${mode}-v2`),'circuit-easy-v2','circuit-normal-v3','circuit-linked-v2','circuit-oni-v2','circuit-kiwami-v2']) {
+          for (const game of ['swap','lights','balance','garden','circuit','sort','sum','path',...['easy','normal','hard','oni','kiwami'].flatMap(mode=>[`lights-${mode}-v2`,`garden-${mode}-v2`,`sum-${mode}-v2`,`path-${mode}-v2`,`sort-${mode}-v2`]),'circuit-easy-v2','circuit-normal-v3','circuit-linked-v2','circuit-oni-v2','circuit-kiwami-v2']) {
             const get=store.get(game);
             get.onsuccess=()=>{if(Array.isArray(get.result) && get.result.length<=2) result[game]=get.result;};
           }
@@ -95,7 +95,7 @@ function generatePathPuzzle(year, month, dayOfMonth) {
       };
     });
   }
-  function updateDailySummary(databaseRecords={}) {
+  function updateDailySummary(databaseRecords={}, gardenLevels=null, sumLevels=null, pathLevels=null, sortLevels=null, swapEngine=null) {
     try {
       const today=day(), dates=new Set(), cleared=new Set();
       for(let i=0;i<localStorage.length;i++) {
@@ -142,6 +142,40 @@ function generatePathPuzzle(year, month, dayOfMonth) {
           }
         }
       }
+      // The normal daily game stores its board in the original daily format.
+      const swapRecords=['kihamda-daily-swap','kihamda-daily-swap-previous'].map(key=>{
+        try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; }
+      });
+      for(const group of [swapRecords,databaseRecords.swap || []]) for(const record of group) {
+        const date=record?.date, time=Date.parse(`${date}T00:00:00Z`), values=record?.values;
+        if(typeof date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(time) || new Date(time).toISOString().slice(0,10)!==date || date>today ||
+           group.filter(item=>item?.date===date).length!==1 || !Number.isSafeInteger(record.moves) || record.moves<0 ||
+           !Array.isArray(values) || values.length!==9 || !values.every(n=>Number.isInteger(n)&&n>=1&&n<=9) || new Set(values).size!==9) continue;
+        let seed=(Math.floor(time/86400000)^0x7a1234b5)>>>0 || 1;
+        const random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return (seed>>>0)/4294967296;};
+        const goal=[1,2,3,4,5,6,7,8,9];
+        for(let i=8;i>0;i--){const j=Math.floor(random()*(i+1));[goal[i],goal[j]]=[goal[j],goal[i]];}
+        const sums=v=>[v[0]+v[1]+v[2],v[3]+v[4]+v[5],v[6]+v[7]+v[8],v[0]+v[3]+v[6],v[1]+v[4]+v[7],v[2]+v[5]+v[8]];
+        if(sums(values).every((v,i)=>v===sums(goal)[i])){dates.add(date);if(date===today)cleared.add('swap');}
+      }
+      // Reuse the game engine to validate saved move histories without writing storage.
+      if(swapEngine) for(const mode of ['easy','hard','oni','kiwami']) {
+        const base=`kihamda-swap-v1-${mode}-daily`, group=[]; let validGroup=true;
+        for(const key of [base,`${base}-previous`]) {
+          const raw=localStorage.getItem(key); if(raw===null) continue;
+          try { group.push({raw,record:JSON.parse(raw)}); } catch (_) { validGroup=false; }
+        }
+        if(!validGroup || new Set(group.map(item=>item.record?.date)).size!==group.length) continue;
+        for(const {raw,record} of group) {
+          const date=record?.date, time=Date.parse(`${date}T00:00:00Z`);
+          if(typeof date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(time) || new Date(time).toISOString().slice(0,10)!==date || date>today) continue;
+          const store={getItem:key=>key===base?raw:null,setItem:()=>{throw Error('read only');},removeItem:()=>{throw Error('read only');}};
+          try {
+            const session=swapEngine.makeSession(store,mode,{date}), result=session.load();
+            if(!result.warning && session.view().wins>0) {dates.add(date);if(date===today)cleared.add('swap');}
+          } catch (_) {}
+        }
+      }
       // Legacy balance saves both correct and incorrect answers.
       const balanceRecords=['kihamda-daily-balance','kihamda-daily-balance-previous'].map(key=>{
         try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; }
@@ -161,6 +195,44 @@ function generatePathPuzzle(year, month, dayOfMonth) {
         if(!record.answer.every((value,i)=>value===order[i])) continue;
         dates.add(date);if(date===today)cleared.add('balance');
       }
+      // Validate the versioned comparison sessions without changing saved progress.
+      for(const mode of ['easy','normal','hard','oni','kiwami']) {
+        const base=`kihamda-balance-daily-v1-${mode}`, group=[];
+        let validGroup=true;
+        for(const key of [base,`${base}-previous`]) {
+          const raw=localStorage.getItem(key); if(raw===null) continue;
+          try { group.push(JSON.parse(raw)); } catch (_) { validGroup=false; }
+        }
+        if(!validGroup || new Set(group.map(item=>item?.date)).size!==group.length) continue;
+        for(const record of group) {
+          const date=record?.date, time=Date.parse(`${date}T00:00:00Z`);
+          if(typeof date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(time) || new Date(time).toISOString().slice(0,10)!==date || date>today) continue;
+          const size=mode==='easy'?3:mode==='oni'?5:4, limit=mode==='hard'?5:mode==='oni'?8:mode==='kiwami'?11:null;
+          let seed=2166136261;
+          for(const char of `balance-v1:${date}:${mode}`){seed^=char.charCodeAt(0);seed=Math.imul(seed,16777619);}
+          const random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return (seed>>>0)/4294967296;};
+          const order=Array.from({length:size},(_,i)=>i);
+          for(let i=size-1;i>0;i--){const j=Math.floor(random()*(i+1));[order[i],order[j]]=[order[j],order[i]];}
+          const lieAt=mode==='kiwami'?Math.floor(random()*12):0, puzzle={version:1,mode,order,lieAt}, state=record.state;
+          const index=n=>Number.isInteger(n)&&n>=0&&n<size;
+          if(record.version!==1 || record.mode!==mode || JSON.stringify(record.puzzle)!==JSON.stringify(puzzle) ||
+             !Number.isSafeInteger(record.plays) || record.plays<0 || !Number.isSafeInteger(record.wins) || record.wins<0 || record.wins>record.plays ||
+             !state || !Array.isArray(state.history) || (limit!==null && state.history.length>limit) || !Number.isSafeInteger(state.count) || state.count<state.history.length || (limit!==null && state.count!==state.history.length) ||
+             !Array.isArray(state.answer) || state.answer.length>size || !state.answer.every(index) || new Set(state.answer).size!==state.answer.length || typeof state.finished!=='boolean' || (state.finished && state.answer.length!==size)) continue;
+          const pairs=new Set(); let historyValid=true;
+          state.history.forEach((item,i)=>{
+            if(!item || !index(item.a) || !index(item.b) || item.a===item.b){historyValid=false;return;}
+            const pair=[item.a,item.b].sort().join('-'); if(limit===null && pairs.has(pair))historyValid=false; pairs.add(pair);
+            let lighter=order.indexOf(item.a)<order.indexOf(item.b)?item.a:item.b;
+            if(lieAt===i+1)lighter=lighter===item.a?item.b:item.a;
+            if(item.lighter!==lighter)historyValid=false;
+          });
+          if(!historyValid || (mode==='oni' && state.finished && !state.answer.slice(1).every((b,i)=>pairs.has([state.answer[i],b].sort().join('-'))))) continue;
+          const solved=state.finished && state.answer.every((v,i)=>v===order[i]);
+          if(state.finished && (!record.plays || (solved && !record.wins))) continue;
+          if(record.wins>0){dates.add(date);if(date===today)cleared.add('balance');}
+        }
+      }
       // Legacy garden records store a board for the date's original puzzle.
       const gardenRecords=['kihamda-daily-garden','kihamda-daily-garden-previous'].map(key=>{
         try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; }
@@ -173,6 +245,59 @@ function generatePathPuzzle(year, month, dayOfMonth) {
         const solution=generateLegacyGarden(date);
         if(!record.cells.every((cell,i)=>Number(cell)===((solution>>i)&1))) continue;
         dates.add(date);if(date===today)cleared.add('garden');
+      }
+      // Current garden records keep flowers and optional empty-cell marks.
+      if(gardenLevels) for(const mode of ['easy','normal','hard','oni','kiwami']) {
+        const id=`garden-${mode}-v2`, size=['oni','kiwami'].includes(mode)?25:16;
+        const localRecords=[]; let localValid=true;
+        for(const key of [`kihamda-daily-${id}`,`kihamda-daily-${id}-previous`]) {
+          const raw=localStorage.getItem(key); if(raw===null) continue;
+          try { localRecords.push(JSON.parse(raw)); } catch (_) { localValid=false; }
+        }
+        for(const group of [localValid?localRecords:[],databaseRecords[id] || []]) {
+          const valid=record=>{
+            const date=record?.date, time=Date.parse(`${date}T00:00:00Z`);
+            return typeof date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(time) && new Date(time).toISOString().slice(0,10)===date &&
+              Number.isSafeInteger(record.moves) && record.moves>=0 && Array.isArray(record.cells) && record.cells.length===size && record.cells.every(cell=>[0,1,2].includes(cell));
+          };
+          if(group.length>2 || !group.every(valid) || new Set(group.map(record=>record.date)).size!==group.length) continue;
+          for(const record of group) {
+            if(record.date>today) continue;
+            const day=Math.floor(Date.parse(`${record.date}T00:00:00Z`)/86400000), options=gardenLevels[mode], n=options.length;
+            const solution=options[((day+(size===25?7:5)*Math.floor(day/n))%n+n)%n];
+            if(!record.cells.every((cell,i)=>(cell===1)===Boolean(solution & (1<<i)))) continue;
+            dates.add(record.date);if(record.date===today)cleared.add('garden');
+          }
+        }
+      }
+      // Current sum records assign each card to a group.
+      if(sumLevels) for(const mode of ['easy','normal','hard','oni','kiwami']) {
+        const id=`sum-${mode}-v2`, count=mode==='kiwami'?3:mode==='oni'?2:1;
+        const localRecords=[]; let localValid=true;
+        for(const key of [`kihamda-daily-${id}`,`kihamda-daily-${id}-previous`]) {
+          const raw=localStorage.getItem(key); if(raw===null) continue;
+          try { localRecords.push(JSON.parse(raw)); } catch (_) { localValid=false; }
+        }
+        for(const group of [localValid?localRecords:[],databaseRecords[id] || []]) {
+          const puzzleFor=date=>{
+            if(mode==='normal') return generateSumPuzzle(...date.split('-').map(Number));
+            const day=Math.floor(Date.parse(`${date}T00:00:00Z`)/86400000), items=sumLevels[mode];
+            return items[((day+7*Math.floor(day/items.length))%items.length+items.length)%items.length];
+          };
+          const valid=record=>{
+            const date=record?.date, time=Date.parse(`${date}T00:00:00Z`);
+            if(typeof date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(time) || new Date(time).toISOString().slice(0,10)!==date || !Number.isSafeInteger(record.moves) || record.moves<0) return false;
+            const puzzle=puzzleFor(date), owners=record.owners;
+            return Array.isArray(owners) && owners.length===puzzle.values.length && owners.every(x=>Number.isInteger(x)&&x>=-1&&x<count) && Array.from({length:count},(_,i)=>owners.filter(x=>x===i).length).every(n=>n<=3);
+          };
+          if(group.length>2 || !group.every(valid) || new Set(group.map(record=>record.date)).size!==group.length) continue;
+          for(const record of group) {
+            if(record.date>today) continue;
+            const puzzle=puzzleFor(record.date), groups=Array.from({length:count},(_,i)=>puzzle.values.filter((_,j)=>record.owners[j]===i)), sums=groups.map(values=>values.reduce((a,b)=>a+b,0));
+            const won=groups.every(values=>values.length===3) && (mode==='hard'?sums[0]===puzzle.target && groups[0].filter(x=>x%2===0).length===2 && groups[0].filter(x=>x%2===0).reduce((a,b)=>a+b,0)===puzzle.evenSum:mode==='oni'?sums.every((n,i)=>n===puzzle.targets[i]):mode==='kiwami'?sums[1]-sums[0]===puzzle.offsets[0] && sums[2]-sums[1]===puzzle.offsets[1]:sums[0]===puzzle.target);
+            if(won) {dates.add(record.date);if(record.date===today)cleared.add('sum');}
+          }
+        }
       }
       // Legacy circuit records contain rotations of a date-specific path.
       const circuitRecords=['kihamda-daily-circuit','kihamda-daily-circuit-previous'].map(key=>{
@@ -279,6 +404,40 @@ function generatePathPuzzle(year, month, dayOfMonth) {
           }
         }
       }
+      // Current path records store grouped steps, including portal moves.
+      if(pathLevels) for(const mode of ['easy','normal','hard','oni','kiwami']) {
+        const id=`path-${mode}-v2`, localRecords=[]; let localValid=true;
+        for(const key of [`kihamda-daily-${id}`,`kihamda-daily-${id}-previous`]) {
+          const raw=localStorage.getItem(key); if(raw===null) continue;
+          try { localRecords.push(JSON.parse(raw)); } catch (_) { localValid=false; }
+        }
+        const puzzleFor=date=>{
+          if(mode==='normal') {const p=generatePathPuzzle(...date.split('-').map(Number));return {size:4,start:p.start,goal:p.goal,marks:p.checkpoints,portal:[]};}
+          const day=Math.floor(Date.parse(`${date}T00:00:00Z`)/86400000), items=pathLevels[mode];
+          return items[((day+7*Math.floor(day/items.length))%items.length+items.length)%items.length];
+        };
+        const trailFor=record=>{
+          const date=record?.date,time=Date.parse(`${date}T00:00:00Z`);
+          if(typeof date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(time) || new Date(time).toISOString().slice(0,10)!==date || !Number.isSafeInteger(record.moves) || record.moves<0) return null;
+          const puzzle=puzzleFor(date), {start,goal,marks}=puzzle, size=puzzle.size||5, portals=puzzle.portal||[];
+          if(!Array.isArray(record.steps) || record.steps.length>size*size-1) return null;
+          const trail=[start];
+          for(const step of record.steps) {
+            if(!Array.isArray(step) || step.length<1 || step.length>2 || step.some(x=>!Number.isInteger(x)||x<0||x>=size*size) || trail.at(-1)===goal) return null;
+            const first=step[0], last=trail.at(-1), next=marks.filter(x=>trail.includes(x)).length, mark=marks.indexOf(first);
+            const neighbors=[last-size,last+size,...(last%size?[last-1]:[]),...(last%size<size-1?[last+1]:[])].filter(x=>x>=0&&x<size*size);
+            if(trail.includes(first) || !neighbors.includes(first) || (mark>=0&&mark!==next) || (first===goal&&(trail.length!==size*size-1||next!==marks.length))) return null;
+            if(portals.includes(first)) {if(step.length!==2||step[1]!==portals[portals.indexOf(first)^1]||trail.includes(step[1])) return null;} else if(step.length!==1) return null;
+            trail.push(...step);
+          }
+          return trail.length===size*size && trail.at(-1)!==goal ? null : trail;
+        };
+        for(const group of [localValid?localRecords:[],databaseRecords[id] || []]) {
+          const trails=group.map(trailFor);
+          if(group.length>2 || trails.some(trail=>!trail) || new Set(group.map(record=>record.date)).size!==group.length) continue;
+          group.forEach((record,i)=>{if(record.date<=today && trails[i].at(-1)===puzzleFor(record.date).goal){dates.add(record.date);if(record.date===today)cleared.add('path');}});
+        }
+      }
       // Replay legacy bottle moves without modifying stored progress.
       const sortRecords=['kihamda-daily-sort','kihamda-daily-sort-previous'].map(key=>{
         try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; }
@@ -300,6 +459,34 @@ function generatePathPuzzle(year, month, dayOfMonth) {
         if(!valid || !won()) continue;
         dates.add(date);if(date===today)cleared.add('sort');
       }
+      // Replay each current bottle history with the same goal and move limit as the game.
+      if(sortLevels) for(const mode of ['easy','normal','hard','oni','kiwami']) {
+        const id=`sort-${mode}-v2`, localRecords=[]; let localValid=true;
+        for(const key of [`kihamda-daily-${id}`,`kihamda-daily-${id}-previous`]) {
+          const raw=localStorage.getItem(key); if(raw===null) continue;
+          try { localRecords.push(JSON.parse(raw)); } catch (_) { localValid=false; }
+        }
+        const resultFor=record=>{
+          const date=record?.date,time=Date.parse(`${date}T00:00:00Z`);
+          if(typeof date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(time) || new Date(time).toISOString().slice(0,10)!==date || !Array.isArray(record.actions) || record.actions.length>10000) return null;
+          const day=Math.floor(time/86400000), items=sortLevels[mode], n=items.length, [key,limit]=items[((day+7*Math.floor(day/n))%n+n)%n];
+          if(mode==='kiwami' && record.actions.length>limit) return null;
+          const tubes=key.split('|').map(tube=>[...tube].map(Number)), fixed=['oni','kiwami'].includes(mode);
+          const won=()=>fixed?tubes.every((tube,i)=>i===3?!tube.length:tube.length===3&&tube.every(color=>color===i)):tubes.every(tube=>!tube.length||tube.length===3&&tube.every(color=>color===tube[0]));
+          for(const action of record.actions) {
+            if(!Array.isArray(action)||action.length!==2||won()) return null;
+            const [from,to]=action;
+            if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||from>=4||to<0||to>=4||from===to||!tubes[from].length||tubes[to].length>=3||(tubes[to].length&&tubes[to].at(-1)!==tubes[from].at(-1))) return null;
+            tubes[to].push(tubes[from].pop());
+          }
+          return won();
+        };
+        for(const group of [localValid?localRecords:[],databaseRecords[id] || []]) {
+          const results=group.map(resultFor);
+          if(group.length>2 || results.includes(null) || new Set(group.map(record=>record.date)).size!==group.length) continue;
+          group.forEach((record,i)=>{if(record.date<=today && results[i]){dates.add(record.date);if(record.date===today)cleared.add('sort');}});
+        }
+      }
       let cursor=Date.parse(`${today}T00:00:00Z`), streak=0;
       if(!dates.has(today))cursor-=86400000;
       while(dates.has(new Date(cursor).toISOString().slice(0,10))){streak++;cursor-=86400000;}
@@ -311,10 +498,45 @@ function generatePathPuzzle(year, month, dayOfMonth) {
       summary.hidden=note.hidden=false;
     } catch (_) { summary.hidden=note.hidden=true; }
   }
-  function refreshDailySummary() {
+  let gardenLevelsPromise, sumLevelsPromise, pathLevelsPromise, sortLevelsPromise, swapEnginePromise;
+  async function refreshDailySummary() {
     const sequence=++dailyUpdateSequence;
     updateDailySummary();
-    readLegacyDailyDatabase().then(records=>{if(sequence===dailyUpdateSequence)updateDailySummary(records);}).catch(()=>{});
+    let records={};
+    try { records=await readLegacyDailyDatabase(); } catch (_) {}
+    if(sequence!==dailyUpdateSequence) return;
+    updateDailySummary(records);
+    const modes=['easy','normal','hard','oni','kiwami'];
+    const hasRecords=game=>{
+      try { return modes.some(mode=>records[`${game}-${mode}-v2`]?.length || localStorage.getItem(`kihamda-daily-${game}-${mode}-v2`)!==null || localStorage.getItem(`kihamda-daily-${game}-${mode}-v2-previous`)!==null); } catch (_) { return false; }
+    };
+    let gardenLevels=null, sumLevels=null, pathLevels=null, sortLevels=null, swapEngine=null;
+    try {
+      if(modes.some(mode=>localStorage.getItem(`kihamda-swap-v1-${mode}-daily`)!==null || localStorage.getItem(`kihamda-swap-v1-${mode}-daily-previous`)!==null)) {
+        swapEnginePromise ||= new Promise((resolve,reject)=>{
+          const script=document.createElement('script');script.src='swap-five.js';
+          script.onload=()=>resolve(swapFive);script.onerror=()=>{script.remove();reject(Error('Swap engine unavailable'));};document.head.append(script);
+        });
+        swapEngine=await swapEnginePromise;
+      }
+    } catch (_) { swapEnginePromise=null; }
+    if(hasRecords('garden')) try {
+      gardenLevelsPromise ||= fetch('garden-levels.json').then(response=>{if(!response.ok)throw Error('Garden data unavailable');return response.json();});
+      gardenLevels=await gardenLevelsPromise;
+    } catch (_) { gardenLevelsPromise=null; }
+    if(hasRecords('sum')) try {
+      sumLevelsPromise ||= fetch('sum-levels.json').then(response=>{if(!response.ok)throw Error('Sum data unavailable');return response.json();});
+      sumLevels=await sumLevelsPromise;
+    } catch (_) { sumLevelsPromise=null; }
+    if(hasRecords('path')) try {
+      pathLevelsPromise ||= fetch('path-levels.json').then(response=>{if(!response.ok)throw Error('Path data unavailable');return response.json();});
+      pathLevels=await pathLevelsPromise;
+    } catch (_) { pathLevelsPromise=null; }
+    if(hasRecords('sort')) try {
+      sortLevelsPromise ||= fetch('sort-levels.json').then(response=>{if(!response.ok)throw Error('Sort data unavailable');return response.json();});
+      sortLevels=await sortLevelsPromise;
+    } catch (_) { sortLevelsPromise=null; }
+    if(sequence===dailyUpdateSequence) updateDailySummary(records,gardenLevels,sumLevels,pathLevels,sortLevels,swapEngine);
   }
   refreshDailySummary();
   window.addEventListener('pageshow',refreshDailySummary);

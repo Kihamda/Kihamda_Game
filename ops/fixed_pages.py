@@ -21,7 +21,7 @@ def fixed_pages(site, release):
         title = html.escape(metadata['title'], quote=True)
         instructions = html.escape(metadata['instructions'], quote=True)
         page = template.replace('<body>', f'<body data-game="{game}">')
-        for guide in ('path', 'garden'):
+        for guide in ('path', 'garden', 'circuit', 'sum', 'sort'):
             opening = f'<section id="{guide}-guide" class="game-guide" hidden>'
             if game == guide:
                 page = page.replace(opening, opening.replace(' hidden>', '>'))
@@ -32,7 +32,7 @@ def fixed_pages(site, release):
         page = page.replace('<h1 id="title">ゲーム</h1>', f'<h1 id="title">{title}</h1>')
         page = page.replace('<p id="instructions"></p>',
                             f'<p id="instructions">{instructions}</p><noscript><p>このゲームはJavaScriptを使います。</p></noscript>')
-        for name in ('style.css', 'catalog.js', 'game.js'):
+        for name in ('style.css', 'catalog.js', 'swap-five.js', 'game.js'):
             page = page.replace(f'"{name}"', f'"/kg-releases/{release}/{name}"')
         page = page.replace('href="about.html"', 'href="/site-info.html"')
         page = page.replace('</head>', f'<meta name="description" content="{instructions}"><link rel="canonical" href="https://game.kihamda.net/play-{game}.html"></head>')
@@ -47,6 +47,11 @@ def fixed_home(site, release, pages):
         home = home.replace(f'game.html?game={game}&amp;', f'/{name}?')
         home = home.replace(f'game.html?game={game}"', f'/{name}"')
     home = home.replace('href="style.css"', f'href="/kg-releases/{release}/style.css"')
+    home = home.replace("'swap-five.js'", f"'/kg-releases/{release}/swap-five.js'")
+    home = home.replace("'garden-levels.json'", f"'/kg-releases/{release}/garden-levels.json'")
+    home = home.replace("'sum-levels.json'", f"'/kg-releases/{release}/sum-levels.json'")
+    home = home.replace("'path-levels.json'", f"'/kg-releases/{release}/path-levels.json'")
+    home = home.replace("'sort-levels.json'", f"'/kg-releases/{release}/sort-levels.json'")
     home = home.replace('href="about.html"', 'href="/site-info.html"')
     return home.encode('utf-8')
 
