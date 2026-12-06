@@ -27,21 +27,139 @@ const server = http.createServer((req, res) => {
   const browser = await chromium.launch({headless:true, ...(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {})});
   try {
     // Complete a daily puzzle through the board and verify the resulting navigation and home count.
-    {
-      const p=await browser.newPage({viewport:{width:375,height:800}});
+    for (const width of [375,1280]) {
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.addInitScript(() => {
+        Object.defineProperty(navigator, 'share', {value: async data => { window.shared = data; if (window.rejectShare) throw new Error('share failed'); }});
+        Object.defineProperty(navigator, 'clipboard', {value: {writeText: async value => { window.copied = value; }}});
+      });
       await p.goto(`${origin}/game.html?game=sum&difficulty=easy`);
       await p.waitForFunction(()=>document.querySelectorAll('#board button').length===6&&!document.querySelector('#restart').disabled);
       const selection=await p.evaluate(()=>{const {values,target}=generateFiveSum('easy',todayInTokyo());for(let a=0;a<values.length;a++)for(let b=a+1;b<values.length;b++)for(let c=b+1;c<values.length;c++)if(values[a]+values[b]+values[c]===target)return [a,b,c];return null});
       assert(selection);
       for(const index of selection){await p.locator('#board button').nth(index).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
+      await p.locator('#share-result').click();
+      const shared=await p.evaluate(()=>window.shared.text);
+      assert(shared.includes('🟩 クリア'));
+      const xUrl=new URL(await p.locator('#share-x').getAttribute('href'));
+      assert.equal(xUrl.origin,'https://twitter.com');
+      assert.equal(xUrl.searchParams.get('text'),shared);
+      await p.evaluate(()=>{window.rejectShare=true});
+      await p.locator('#share-result').click();
+      assert.equal(await p.evaluate(()=>window.copied),shared);
+      assert.equal(await p.locator('#copy-feedback').textContent(),'結果をコピーしたよ');
+
       await p.waitForFunction(()=>localStorage.getItem(`kihamda-daily-clear-v1-sum-${todayInTokyo()}`)==='1');
       await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
       assert.equal(await p.locator('.next-daily a').getAttribute('href'),'game.html?game=path');
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      assert((await p.locator('.next-games p').textContent()).includes('明日'));
+      await p.locator('.next-daily a').click();
+      await p.waitForFunction(()=>document.querySelector('#title').textContent==='まいにち道つなぎ');
+      assert(await p.evaluate(()=>localStorage.getItem(`kihamda-daily-clear-v1-sum-${todayInTokyo()}`)==='1'));
       await p.goto(`${origin}/`);
       await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
       assert.equal(await p.locator('.daily-link').nth(5).locator('.daily-badge').count(),1);
       await p.close();
+    }
+    // Solve today's garden through the board, then check the recommendation and home summary.
+    for (const width of [375,1280]) {
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.goto(`${origin}/game.html?game=garden`);
+      await p.waitForFunction(()=>document.querySelectorAll('#board button').length===16&&!document.querySelector('#restart').disabled);
+      const solution=await p.evaluate(()=>{const clues=[...document.querySelectorAll('.garden-clue')].map(el=>Number(el.textContent)),cols=clues.slice(1,5),rows=clues.slice(5);for(let mask=0;mask<65536;mask++)if(rows.every((n,r)=>[0,1,2,3].reduce((v,c)=>v+((mask>>(r*4+c))&1),0)===n)&&cols.every((n,c)=>[0,1,2,3].reduce((v,r)=>v+((mask>>(r*4+c))&1),0)===n))return mask;return null});
+      assert.notEqual(solution,null);
+      for(let i=0;i<16;i++)if((solution>>i)&1){await p.locator('#board button').nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
+      await p.waitForFunction(()=>localStorage.getItem(`kihamda-daily-clear-v1-garden-${todayInTokyo()}`)==='1');
+      await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
+      assert.equal(await p.locator('.next-daily a').getAttribute('href'),'game.html?game=sum');
+      assert((await p.locator('.next-games p').textContent()).includes('明日'));
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.locator('.next-daily a').click();
+      await p.waitForFunction(()=>document.querySelector('#title').textContent==='ぴったり3枚');
+      await p.goto(`${origin}/`);
+      await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      assert.equal(await p.locator('.daily-link').nth(4).locator('.daily-badge').count(),1);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.close();
+    }
+    // Solve the easy daily path through the board and follow its next recommendation.
+    for (const width of [375,1280]) {
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.goto(`${origin}/game.html?game=path&difficulty=easy`);
+      await p.waitForFunction(()=>document.querySelectorAll('#board button').length===9&&!document.querySelector('#restart').disabled);
+      const steps=await p.evaluate(()=>{
+        const puzzle=generateFivePath('easy',todayInTokyo()),size=puzzle.size;
+        function solve(steps){const state=validPathSteps(puzzle,steps);if(!state)return null;const last=state.trail.at(-1);if(last===puzzle.goal)return steps;for(const next of [last-size,last+size,...(last%size?[last-1]:[]),...(last%size<size-1?[last+1]:[])]){if(next<0||next>=size*size)continue;const result=solve([...steps,[next]]);if(result)return result}return null}
+        return solve([]);
+      });
+      assert(steps);
+      for(const [index] of steps){await p.locator('#board button').nth(index).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
+      await p.waitForFunction(()=>localStorage.getItem(`kihamda-daily-clear-v1-path-${todayInTokyo()}`)==='1');
+      await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
+      assert.equal(await p.locator('.next-daily a').getAttribute('href'),'game.html?game=sort&mode=daily');
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.locator('.next-daily a').click();
+      await p.waitForFunction(()=>document.querySelector('#title').textContent==='いろわけボトル');
+      await p.goto(`${origin}/`);
+      await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      assert.equal(await p.locator('.daily-link').nth(6).locator('.daily-badge').count(),1);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.close();
+    }
+    // Solve the daily bottle puzzle and verify its completion is reflected at home.
+    for (const width of [375,1280]) {
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.goto(`${origin}/game.html?game=sort&mode=daily`);
+      await p.waitForFunction(()=>document.querySelectorAll('#board>button:not(.sort-undo)').length===4&&!document.querySelector('#restart').disabled);
+      const buttons=p.locator('#board>button:not(.sort-undo)');
+      const start=await buttons.evaluateAll(bs=>bs.map(b=>Array.from(b.querySelectorAll('.sort-slot')).reverse().map(s=>s.textContent).filter(Boolean)));
+      const key=t=>JSON.stringify(t),queue=[[start,[]]],seen=new Set([key(start)]);let solution;
+      for(let n=0;n<queue.length&&!solution;n++){const [t,steps]=queue[n];if(t.every(a=>!a.length||(a.length===3&&a.every(c=>c===a[0])))){solution=steps;break}for(let i=0;i<4;i++)for(let j=0;j<4;j++){if(i===j||!t[i].length||t[j].length===3||(t[j].length&&t[j].at(-1)!==t[i].at(-1)))continue;const next=t.map(a=>[...a]);next[j].push(next[i].pop());if(!seen.has(key(next))){seen.add(key(next));queue.push([next,[...steps,[i,j]]])}}}
+      assert(solution);
+      for(const [i,j] of solution){await buttons.nth(i).click();await buttons.nth(j).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      await p.waitForFunction(()=>document.querySelector('#status').textContent.includes('クリア'));
+      await p.waitForFunction(()=>localStorage.getItem(`kihamda-daily-clear-v1-sort-${todayInTokyo()}`)==='1');
+      await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
+      assert.equal(await p.locator('.next-daily a').getAttribute('href'),'game.html?game=swap&mode=daily');
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.locator('.next-daily a').click();await p.waitForFunction(()=>document.querySelector('#title').textContent==='たし算スワップ');
+      await p.goto(`${origin}/`);await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      assert.equal(await p.locator('.daily-link').nth(7).locator('.daily-badge').count(),1);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await p.close();
+    }
+    // Complete the other four daily games through their real controls.
+    for (const width of [375,1280]) for (const [game,next,index] of [['swap','balance',0],['balance','circuit',1],['circuit','lights',2],['lights','garden',3]]) {
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      const query=game==='circuit'?'?difficulty=legacy&version=1':game==='lights'?'?mode=daily': '?mode=daily';
+      await p.goto(`${origin}/game.html?game=${game}&${query.slice(1)}`);
+      await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      if(game==='swap') {
+        const goal=await p.evaluate(()=>generateDailySwap('2026-10-30').goal),cells=p.locator('#board > button');
+        for(let i=0;i<9;i++){const values=(await cells.allTextContents()).map(Number);if(values[i]!==goal[i]){await cells.nth(i).click();await cells.nth(values.indexOf(goal[i])).click();if((await p.locator('#status').textContent()).startsWith('クリア'))break}}
+      } else if(game==='balance') {
+        const order=await p.evaluate(()=>generateDailyBalance('2026-10-30'));
+        await p.locator('.balance-mode').nth(1).click();for(const i of order)await p.locator('.balance-choice').nth(i).click();await p.locator('.balance-submit').click();
+      } else if(game==='circuit') {
+        const turns=await p.evaluate(()=>generateCircuitPuzzle(2026,10,30).turns),cells=p.locator('#board button');
+        for(let i=0;i<turns.length;i++)for(let j=0;j<(4-turns[i])%4;j++){if((await p.locator('#status').textContent()).startsWith('クリア'))break;await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      } else {
+        const fixtures=JSON.parse(fs.readFileSync('ops/lights-fixtures.json','utf8')).normal,d=Math.floor(Date.UTC(2026,9,30)/86400000),solution=fixtures[(d+7*Math.floor(d/fixtures.length))%fixtures.length].solution;
+        for(const i of solution){await p.locator('#board button').nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      }
+      await p.waitForFunction(()=>/^(クリア！|正解！)/.test(document.querySelector('#status').textContent));
+      await p.waitForFunction(game=>localStorage.getItem(`kihamda-daily-clear-v1-${game}-2026-10-30`)==='1',game);
+      await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
+      assert.equal(await p.locator('.next-daily a').getAttribute('href'),`game.html?game=${next}${['balance','lights'].includes(next)?'&mode=daily':''}`);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.locator('.next-daily a').click();await p.waitForFunction(next=>new URL(location.href).searchParams.get('game')===next && document.querySelector('#title').textContent===gameCatalog[next].title,next);
+      await p.goto(`${origin}/index.html`);await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      assert.equal(await p.locator('.daily-link').nth(index).locator('.daily-badge').count(),1);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await p.close();
     }
     // Versioned swap records use the same replay validator as the game.
     {
@@ -485,7 +603,69 @@ const server = http.createServer((req, res) => {
       assert(await page.locator('#sort-guide').isVisible());
       assert.equal(await page.locator('#sort-guide li').count(),5);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.goto(`${origin}/game.html?game=balance`);
+      assert(await page.locator('#balance-guide').isVisible());
+      assert.equal(await page.locator('#balance-guide li').count(),5);
+      await page.locator('.balance-choice').nth(0).click();
+      await page.locator('.balance-choice').nth(1).click();
+      assert.equal(await page.locator('.balance-history li').count(),1);
+      await page.locator('.balance-mode').nth(1).click();
+      await page.locator('.balance-choice').nth(0).click();
+      assert.equal(await page.locator('.balance-choice').nth(0).getAttribute('aria-pressed'),'true');
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.evaluate(() => localStorage.removeItem('kihamda-swap-v1-easy'));
+      await page.goto(`${origin}/game.html?game=swap`);
+      assert(await page.locator('#swap-guide').isVisible());
+      assert.equal(await page.locator('#swap-guide li').count(),5);
+      await page.getByRole('button',{name:'かんたん',exact:true}).click();
+      const swapCells=page.locator('#board button');
+      const beforeSwap=await swapCells.allTextContents();
+      await swapCells.nth(0).click(); await swapCells.nth(1).click();
+      const afterSwap=await swapCells.allTextContents();
+      assert.equal(afterSwap[0],beforeSwap[1]); assert.equal(afterSwap[1],beforeSwap[0]);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.goto(`${origin}/game.html?game=lights`);
+      assert(await page.locator('#lights-guide').isVisible());
+      assert.equal(await page.locator('#lights-guide li').count(),5);
+      const lightCells=page.locator('#board button');
+      const beforeLights=await lightCells.evaluateAll(bs=>bs.map(b=>b.classList.contains('on')));
+      await lightCells.first().click();
+      const afterLights=await lightCells.evaluateAll(bs=>bs.map(b=>b.classList.contains('on')));
+      assert.deepEqual(afterLights,beforeLights.map((on,i)=>[0,1,4].includes(i)?!on:on));
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.goto(`${origin}/game.html?game=three`);
+      assert(await page.locator('#three-guide').isVisible());
+      assert.equal(await page.locator('#three-guide li').count(),5);
+      await page.getByRole('button',{name:'ふたり',exact:true}).click();
+      for (const i of [0,3,1,4,2]) await page.locator('#board button').nth(i).click();
+      assert.equal(await page.locator('#status').textContent(),'○の勝ち！');
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.goto(`${origin}/game.html?game=number`);
+      assert(await page.locator('#number-guide').isVisible());
+      assert.equal(await page.locator('#number-guide li').count(),5);
+      await page.getByRole('button',{name:'かんたん',exact:true}).click();
+      await page.locator('#number-guess').fill('5');
+      await page.getByRole('button',{name:'答える',exact:true}).click();
+      assert.match(await page.locator('#status').textContent(),/正解|もっと/);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.goto(`${origin}/game.html?game=mirror`);
+      assert(await page.locator('#number-guide').isHidden());
+
+      assert(await page.locator('#mirror-guide').isVisible());
+      assert.equal(await page.locator('#mirror-guide li').count(),5);
+      await page.evaluate(() => { localStorage.removeItem('kihamda-mirror-v1-oni'); localStorage.removeItem('kihamda-mirror-v1-kiwami'); });
+      await page.getByRole('button',{name:'鬼',exact:true}).click();
+      await page.locator('#board button').nth(4).click();
+      assert.equal(await page.locator('#board button[aria-pressed="true"]').count(),5);
+      await page.getByRole('button',{name:'極',exact:true}).click();
+      await page.locator('#board button').nth(0).click();
+      assert.equal(await page.locator('#board button[aria-pressed="true"]').count(),7);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.getByRole('button',{name:'ふつう',exact:true}).click();
+      assert(await page.locator('#three-guide').isHidden());
+      assert(await page.locator('#balance-guide').isHidden());
+      assert(await page.locator('#swap-guide').isHidden());
+      assert(await page.locator('#lights-guide').isHidden());
       assert(await page.locator('#sort-guide').isHidden());
       assert(await page.locator('#sum-guide').isHidden());
       assert(await page.locator('#circuit-guide').isHidden());
@@ -507,6 +687,10 @@ const server = http.createServer((req, res) => {
       assert.equal(await page.locator('#garden-guide li').count(),5);
       assert.equal(await page.evaluate(() => localStorage.getItem('kihamda-mirror-v1-normal')), saved);
       await page.goto(`${origin}/game.html?game=series`);
+      assert(await page.locator('#series-guide').isVisible());
+      assert.equal(await page.locator('#series-guide li').count(), 5);
+      await page.evaluate(() => localStorage.removeItem('kihamda-series-v1-normal'));
+      await page.reload();
       for (let i=0;i<5;i++) {
         assert(await page.locator('.next-games').isHidden());
         await page.locator('.series-choice').first().click();
@@ -514,6 +698,58 @@ const server = http.createServer((req, res) => {
       }
       assert(await page.locator('.next-games').isVisible());
       assert.equal(await page.locator('.next-games-links:not(.next-daily) a').count(), 2);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.goto(`${origin}/game.html?game=recall`);
+      assert(await page.locator('#recall-guide').isVisible());
+      assert.equal(await page.locator('#recall-guide li').count(), 5);
+      assert(await page.locator('#code-guide').isHidden());
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.goto(`${origin}/game.html?game=code`);
+      assert(await page.locator('#code-guide').isVisible());
+      assert.equal(await page.locator('#code-guide li').count(), 5);
+      assert(await page.locator('#memory-guide').isHidden());
+      await page.getByRole('button',{name:'かんたん',exact:true}).click();
+      await page.locator('.code-choice').nth(0).click();
+      await page.locator('.code-choice').nth(1).click();
+      await page.locator('.code-submit').click();
+      assert.equal(await page.locator('.code-history li').count(), 1);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.goto(`${origin}/game.html?game=memory`);
+      assert(await page.locator('#memory-guide').isVisible());
+      assert.equal(await page.locator('#memory-guide li').count(), 5);
+      assert(await page.locator('#slide-guide').isHidden());
+      await page.getByRole('button',{name:'かんたん',exact:true}).click();
+      await page.evaluate(() => { localStorage.setItem('kihamda-memory-easy-v2',JSON.stringify({version:2,cards:[{symbol:'●'},{symbol:'●'},{symbol:'▲'},{symbol:'▲'}],history:[],turns:0,undos:0})); });
+      await page.reload();
+      await page.getByRole('button',{name:'かんたん',exact:true}).click();
+      await page.locator('#board > button').nth(0).click();
+      await page.locator('#board > button').nth(1).click();
+      assert((await page.locator('#status').textContent()).includes('1組 / 2組'));
+      await page.getByRole('button',{name:'1組もどす'}).click();
+      assert((await page.locator('#status').textContent()).includes('0組 / 2組'));
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.goto(`${origin}/game.html?game=slide`);
+      assert(await page.locator('#slide-guide').isVisible());
+      assert.equal(await page.locator('#slide-guide li').count(), 5);
+      assert(await page.locator('#shift-guide').isHidden());
+      await page.getByRole('button',{name:'かんたん',exact:true}).click();
+      const slideBefore = await page.locator('#board > button').allTextContents();
+      await page.locator('#board > button.slide-movable').first().click();
+      assert.notDeepEqual(await page.locator('#board > button').allTextContents(), slideBefore);
+      await page.getByRole('button',{name:'1手もどす'}).click();
+      assert.deepEqual(await page.locator('#board > button').allTextContents(), slideBefore);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.goto(`${origin}/game.html?game=shift`);
+      assert(await page.locator('#shift-guide').isVisible());
+      assert.equal(await page.locator('#shift-guide li').count(), 5);
+      assert(await page.locator('#series-guide').isHidden());
+      await page.getByRole('button',{name:'かんたん',exact:true}).click();
+      const beforeShift = await page.locator('.shift-cell').allTextContents();
+      await page.getByRole('button',{name:'1行を右へ動かす'}).click();
+      const afterShift = await page.locator('.shift-cell').allTextContents();
+      assert.deepEqual(afterShift, [beforeShift[1],beforeShift[0],beforeShift[2],beforeShift[3]]);
+      await page.getByRole('button',{name:'一手戻す'}).click();
+      assert.deepEqual(await page.locator('.shift-cell').allTextContents(), beforeShift);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.goto(`${origin}/game.html?game=timing`);
       assert(await page.locator('.next-games').isHidden());

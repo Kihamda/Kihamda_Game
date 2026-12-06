@@ -11,6 +11,18 @@ const server = http.createServer((req,res)=>{
   const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
   try {
     const origin=`http://127.0.0.1:${server.address().port}`;
+    for (const width of [375,1280]) {
+      const guidePage=await browser.newPage({viewport:{width,height:800}});
+      for (const id of ['order','dodge']) {
+        await guidePage.goto(`${origin}/game.html?game=${id}`);
+        assert(await guidePage.locator(`#${id}-guide`).isVisible());
+        assert.equal(await guidePage.locator(`#${id}-guide li`).count(),5);
+        assert.equal(await guidePage.locator('.game-guide:visible').count(),1);
+        assert(await guidePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        assert(await guidePage.locator('#board').evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.game-guide:not([hidden])').getBoundingClientRect().top));
+      }
+      await guidePage.close();
+    }
     const context=await browser.newContext();
     await context.addInitScript(()=>{let t=0;Object.defineProperty(performance,'now',{value:()=>{t+=window.testStep||1000;return t}})});
     const page=await context.newPage();

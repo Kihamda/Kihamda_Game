@@ -1,10 +1,11 @@
 """Check fixed-page descriptions and HTML escaping."""
 from html.parser import HTMLParser
 import json
+import struct
 from pathlib import Path
 import tempfile
 import unittest
-from fixed_pages import fixed_pages
+from fixed_pages import fixed_home, fixed_pages, social_images
 
 
 class Parser(HTMLParser):
@@ -24,6 +25,24 @@ class Parser(HTMLParser):
 
 
 class FixedPageTest(unittest.TestCase):
+    def test_timing_guide_is_static_and_isolated(self):
+        site = Path(__file__).resolve().parents[1] / 'site'
+        pages = fixed_pages(site, 'a' * 40)
+        timing = pages['play-timing.html'].decode('utf-8')
+        self.assertIn('<section id="timing-guide" class="game-guide">', timing)
+        self.assertIn('隣同士の合計', timing)
+        self.assertNotIn('id="recall-guide"', timing)
+        self.assertNotIn('id="timing-guide"', pages['play-recall.html'].decode('utf-8'))
+
+    def test_order_and_dodge_guides_are_static_and_isolated(self):
+        site = Path(__file__).resolve().parents[1] / 'site'
+        pages = fixed_pages(site, 'a' * 40)
+        for game, other in [('order', 'dodge'), ('dodge', 'order')]:
+            page = pages[f'play-{game}.html'].decode('utf-8')
+            self.assertIn(f'<section id="{game}-guide" class="game-guide">', page)
+            self.assertNotIn(f'id="{other}-guide"', page)
+            self.assertEqual(page.split(f'id="{game}-guide"', 1)[1].split('</section>', 1)[0].count('<li>'), 5)
+
     def test_catalog_values_are_escaped_and_round_trip(self):
         with tempfile.TemporaryDirectory() as temp:
             site = Path(temp)
@@ -33,8 +52,49 @@ class FixedPageTest(unittest.TestCase):
             (site / 'game.html').write_text(template, encoding='utf-8')
             page = fixed_pages(site, 'a' * 40)['play-test.html'].decode('utf-8')
             parser = Parser(); parser.feed(page)
-            self.assertEqual(parser.meta, metadata['instructions'])
+            self.assertEqual(parser.meta, metadata['instructions'] + ' 無料でブラウザから遊べます。')
             self.assertEqual(''.join(parser.headings), metadata['title'])
             self.assertNotIn('<試験>', page)
+
+    def test_social_metadata_and_images_for_every_page(self):
+        site = Path(__file__).resolve().parents[1] / 'site'
+        release = 'a' * 40
+        pages = fixed_pages(site, release)
+        images = social_images([name[5:-5] for name in pages])
+        self.assertEqual(len(pages), 20)
+        self.assertEqual(len(images), 21)
+        self.assertEqual(len(set(images.values())), 21)
+        for name, data in images.items():
+            self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+            self.assertEqual(struct.unpack('!II', data[16:24]), (1200, 630))
+        for name, data in pages.items():
+            game = name[5:-5]
+            page = data.decode('utf-8')
+            self.assertIn(f'/kg-releases/{release}/og-{game}.png', page)
+            self.assertIn('property="og:title"', page)
+            self.assertIn('property="og:description"', page)
+            self.assertIn('property="og:image:width" content="1200"', page)
+            self.assertIn('property="og:image:height" content="630"', page)
+            self.assertIn('property="og:image:alt"', page)
+            self.assertIn('name="twitter:card" content="summary_large_image"', page)
+            scripts = __import__('re').findall(r'<script type="application/ld\+json">(.*?)</script>', page)
+            structured = [json.loads(script) for script in scripts]
+            self.assertEqual([item['@type'] for item in structured], ['VideoGame', 'BreadcrumbList'])
+            self.assertEqual(structured[0]['url'], f'https://game.kihamda.net/{name}')
+        home = fixed_home(site, release, pages).decode('utf-8')
+        self.assertIn(f'/kg-releases/{release}/og-home.png', home)
+
+    def test_social_title_follows_catalog_and_rejects_missing_glyphs(self):
+        site = Path(__file__).resolve().parents[1] / 'site'
+        original = (site / 'catalog.js').read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as temp:
+            catalog_site = Path(temp)
+            (catalog_site / 'catalog.js').write_text(original, encoding='utf-8')
+            first = social_images(['three'], catalog_site)['og-three.png']
+            (catalog_site / 'catalog.js').write_text(original.replace('3つならべ', 'かくれた数', 1), encoding='utf-8')
+            self.assertNotEqual(first, social_images(['three'], catalog_site)['og-three.png'])
+            (catalog_site / 'catalog.js').write_text(original.replace('3つならべ', '🦄', 1), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'OG title glyphs missing'):
+                social_images(['three'], catalog_site)
 
 if __name__ == '__main__': unittest.main()

@@ -30,7 +30,7 @@ async function solve(page,game){
       assert(await page.locator('#copy-result').isHidden());await solve(page,game);assert(await page.locator('#copy-result').isVisible());
       await page.locator('#copy-result').click();await page.locator('#copy-feedback').waitFor({state:'visible'});assert.equal(await page.locator('#copy-feedback').textContent(),'結果をコピーしたよ');
       const text=await page.evaluate(()=>navigator.clipboard.readText());
-      assert.match(text,/2026-10-27 \d+手\r?\nhttps:\/\/game\.kihamda\.net\/play-/);
+      assert.match(text,/#\d+ 2026-10-27 \d+手\r?\n🟩 クリア\r?\nhttps:\/\/game\.kihamda\.net\/play-/);
       assert(text.endsWith(`play-${game}.html${game==='lights'?'?mode=daily&difficulty=normal&version=2':'?difficulty=normal&version=2'}`));
       await page.reload();if(['garden','lights'].includes(game))await page.waitForFunction(()=>document.querySelectorAll('#board button').length&&!document.querySelector('#restart').disabled);assert(await page.locator('#copy-result').isVisible());
       await page.locator('#restart').click();if(['garden','lights'].includes(game))await page.waitForFunction(()=>!document.querySelector('#restart').disabled);assert(await page.locator('#copy-result').isHidden());assert(await page.locator('#copy-feedback').isHidden());

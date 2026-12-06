@@ -7,7 +7,7 @@ import os
 import re
 import ssl
 import time
-from fixed_pages import fixed_home, fixed_info, fixed_pages
+from fixed_pages import fixed_home, fixed_info, fixed_pages, social_images
 from promote import promote
 
 commit = os.environ['GITHUB_SHA']
@@ -17,6 +17,7 @@ prefix = f'kg-releases/{commit}'
 source = Path('site')
 files = {name: (source / name).read_bytes() for name in ('game.html', 'catalog.js', 'swap-five.js', 'game.js', 'garden-levels.json', 'sum-levels.json', 'path-levels.json', 'sort-levels.json', 'style.css', 'about.html')}
 pages = fixed_pages(source, commit)
+files.update(social_images([name[5:-5] for name in pages]))
 home = fixed_home(source, commit, pages)
 files['index.html'] = home
 ads = (source / 'ads.txt').read_bytes()
