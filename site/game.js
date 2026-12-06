@@ -1915,13 +1915,20 @@ function offerResultCopy(game, date, moves) {
 function offerCopy(text) {
   const dailyDate=category.textContent.match(/^今日のパズル (\d{4}-\d{2}-\d{2})$/)?.[1];
   if (dailyDate===todayInTokyo() && ['swap','balance','circuit','lights','garden','sum','path','sort'].includes(id) && /^(クリア！|ゴール！|正解！)/.test(status.textContent)) {
+    const [result,url]=text.split('\n');
+    const level=new URL(url).searchParams.get('difficulty')||'normal';
+    const label={easy:'かんたん',normal:'ふつう',hard:'難関',oni:'鬼',kiwami:'極',legacy:'以前の問題'}[level];
+    const number=Math.floor(Date.parse(`${dailyDate}T00:00:00Z`)/86400000)+1;
+    text=`${result.replace(dailyDate, `#${number} ${dailyDate}`)}${label&&!result.includes(label)?` ${label}`:''}\n🟩 クリア\n${url}`;
     try {
       const key=`kihamda-daily-clear-v1-${id}-${dailyDate}`;
       if (localStorage.getItem(key)===null) localStorage.setItem(key,'1');
     } catch (_) { /* The game remains playable when storage is unavailable. */ }
   }
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
   copyResult.hidden = false;
+  const shareResult=document.querySelector('#share-result'), shareX=document.querySelector('#share-x');
+  shareResult.hidden=typeof navigator.share!=='function';
+  shareX.href=`https://twitter.com/intent/tweet?${new URLSearchParams({text})}`;
   const copyHandler = async () => {
     const generation = runGeneration;
     let message;
@@ -1932,6 +1939,11 @@ function offerCopy(text) {
     copyFeedback.hidden = false;
   };
   copyResult.onclick = copyHandler;
+  shareResult.onclick=async()=>{
+    const generation=runGeneration;
+    try { await navigator.share({text}); }
+    catch (error) { if(error.name!=='AbortError' && generation===runGeneration && copyResult.onclick===copyHandler && !copyResult.hidden) await copyHandler(); }
+  };
 }
 // Keep the newest day and one earlier day without letting an old tab replace newer progress.
 function dailyStorage(game, date, validateRecord=()=>true) {
@@ -3568,6 +3580,12 @@ const swapGuide = document.querySelector('#swap-guide');
 if (swapGuide && id === 'swap') swapGuide.hidden = false;
 const memoryGuide = document.querySelector('#memory-guide');
 if (memoryGuide && id === 'memory') memoryGuide.hidden = false;
+const orderGuide = document.querySelector('#order-guide');
+if (orderGuide && id === 'order') orderGuide.hidden = false;
+const dodgeGuide = document.querySelector('#dodge-guide');
+if (dodgeGuide && id === 'dodge') dodgeGuide.hidden = false;
+const timingGuide = document.querySelector('#timing-guide');
+if (timingGuide && id === 'timing') timingGuide.hidden = false;
 const recallGuide = document.querySelector('#recall-guide');
 if (recallGuide && id === 'recall') recallGuide.hidden = false;
 const codeGuide = document.querySelector('#code-guide');

@@ -6,7 +6,7 @@ const server = http.createServer((req, res) => {
   if (!file.startsWith(root + path.sep)) return res.writeHead(400).end();
   fs.readFile(file, (error, data) => {
     if (error) return res.writeHead(404).end();
-    res.setHeader('Content-Type', {'.html':'text/html; charset=utf-8', '.css':'text/css', '.js':'text/javascript'}[path.extname(file)] || 'application/octet-stream');
+    res.setHeader('Content-Type', {'.html':'text/html; charset=utf-8', '.css':'text/css', '.js':'text/javascript', '.png':'image/png'}[path.extname(file)] || 'application/octet-stream');
     res.end(data);
   });
 });
@@ -15,6 +15,44 @@ const server = http.createServer((req, res) => {
   const browser = await chromium.launch({headless:true, ...(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {})});
   try {
     const origin = `http://127.0.0.1:${server.address().port}`;
+    const metadataPage = await browser.newPage();
+    for (const route of ['index.html', ...fs.readdirSync(root).filter(name => /^play-[a-z]+\.html$/.test(name))]) {
+      await metadataPage.goto(`${origin}/${route}`);
+      const metadata = await metadataPage.evaluate(() => ({
+        title: document.querySelector('meta[property="og:title"]')?.content,
+        description: document.querySelector('meta[property="og:description"]')?.content,
+        image: document.querySelector('meta[property="og:image"]')?.content,
+        card: document.querySelector('meta[name="twitter:card"]')?.content,
+        structured: [...document.querySelectorAll('script[type="application/ld+json"]')].map(el => JSON.parse(el.textContent))
+      }));
+      assert(metadata.title && metadata.description && metadata.image);
+      assert.equal(metadata.card, 'summary_large_image');
+      if (route !== 'index.html') assert.deepEqual(metadata.structured.map(item => item['@type']), ['VideoGame', 'BreadcrumbList']);
+      const imageResponse = await metadataPage.request.get(origin + new URL(metadata.image).pathname);
+      assert.equal(imageResponse.status(), 200);
+      assert.equal(imageResponse.headers()['content-type'], 'image/png');
+      const image = await imageResponse.body();
+      assert.equal(image.readUInt32BE(16), 1200);
+      assert.equal(image.readUInt32BE(20), 630);
+    }
+    await metadataPage.close();
+    for (const width of [375,1280]) {
+      const guidePage=await browser.newPage({viewport:{width,height:800}});
+      await guidePage.goto(`${origin}/play-timing.html`);
+      assert(await guidePage.locator('#timing-guide').isVisible());
+      assert.equal(await guidePage.locator('#timing-guide li').count(),5);
+      assert.equal(await guidePage.locator('.game-guide').count(),1);
+      assert(await guidePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      for (const id of ['order','dodge']) {
+        await guidePage.goto(`${origin}/play-${id}.html`);
+        assert(await guidePage.locator(`#${id}-guide`).isVisible());
+        assert.equal(await guidePage.locator(`#${id}-guide li`).count(),5);
+        assert.equal(await guidePage.locator('.game-guide').count(),1);
+        assert(await guidePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        assert(await guidePage.locator('#board').evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.game-guide').getBoundingClientRect().top));
+      }
+      await guidePage.close();
+    }
     // Complete a daily puzzle through the board and verify the resulting navigation and home count.
     for (const width of [375,1280]) {
       const p=await browser.newPage({viewport:{width,height:800}});
@@ -37,6 +75,104 @@ const server = http.createServer((req, res) => {
       await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
       assert.equal(await p.locator('.daily-link').nth(5).locator('.daily-badge').count(),1);
       await p.close();
+    }
+    // Solve today's garden through the board, then check the recommendation and home summary.
+    for (const width of [375,1280]) {
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.goto(`${origin}/play-garden.html`);
+      await p.waitForFunction(()=>document.querySelectorAll('#board button').length===16&&!document.querySelector('#restart').disabled);
+      const solution=await p.evaluate(()=>{const clues=[...document.querySelectorAll('.garden-clue')].map(el=>Number(el.textContent)),cols=clues.slice(1,5),rows=clues.slice(5);for(let mask=0;mask<65536;mask++)if(rows.every((n,r)=>[0,1,2,3].reduce((v,c)=>v+((mask>>(r*4+c))&1),0)===n)&&cols.every((n,c)=>[0,1,2,3].reduce((v,r)=>v+((mask>>(r*4+c))&1),0)===n))return mask;return null});
+      assert.notEqual(solution,null);
+      for(let i=0;i<16;i++)if((solution>>i)&1){await p.locator('#board button').nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
+      await p.waitForFunction(()=>localStorage.getItem(`kihamda-daily-clear-v1-garden-${todayInTokyo()}`)==='1');
+      await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
+      assert.equal(await p.locator('.next-daily a').getAttribute('href'),'play-sum.html');
+      assert((await p.locator('.next-games p').textContent()).includes('明日'));
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.locator('.next-daily a').click();
+      await p.waitForFunction(()=>document.querySelector('#title').textContent==='ぴったり3枚');
+      await p.goto(`${origin}/index.html`);
+      await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      assert.equal(await p.locator('.daily-link').nth(4).locator('.daily-badge').count(),1);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.close();
+    }
+    // Solve the easy daily path through the board and follow its next recommendation.
+    for (const width of [375,1280]) {
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.goto(`${origin}/play-path.html?difficulty=easy`);
+      await p.waitForFunction(()=>document.querySelectorAll('#board button').length===9&&!document.querySelector('#restart').disabled);
+      const steps=await p.evaluate(()=>{
+        const puzzle=generateFivePath('easy',todayInTokyo()),size=puzzle.size;
+        function solve(steps){const state=validPathSteps(puzzle,steps);if(!state)return null;const last=state.trail.at(-1);if(last===puzzle.goal)return steps;for(const next of [last-size,last+size,...(last%size?[last-1]:[]),...(last%size<size-1?[last+1]:[])]){if(next<0||next>=size*size)continue;const result=solve([...steps,[next]]);if(result)return result}return null}
+        return solve([]);
+      });
+      assert(steps);
+      for(const [index] of steps){await p.locator('#board button').nth(index).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
+      await p.waitForFunction(()=>localStorage.getItem(`kihamda-daily-clear-v1-path-${todayInTokyo()}`)==='1');
+      await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
+      assert.equal(await p.locator('.next-daily a').getAttribute('href'),'play-sort.html?mode=daily');
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.locator('.next-daily a').click();
+      await p.waitForFunction(()=>document.querySelector('#title').textContent==='いろわけボトル');
+      await p.goto(`${origin}/index.html`);
+      await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      assert.equal(await p.locator('.daily-link').nth(6).locator('.daily-badge').count(),1);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.close();
+    }
+    // Solve the daily bottle puzzle and verify its completion is reflected at home.
+    for (const width of [375,1280]) {
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.goto(`${origin}/play-sort.html?mode=daily`);
+      await p.waitForFunction(()=>document.querySelectorAll('#board>button:not(.sort-undo)').length===4&&!document.querySelector('#restart').disabled);
+      const buttons=p.locator('#board>button:not(.sort-undo)');
+      const start=await buttons.evaluateAll(bs=>bs.map(b=>Array.from(b.querySelectorAll('.sort-slot')).reverse().map(s=>s.textContent).filter(Boolean)));
+      const key=t=>JSON.stringify(t),queue=[[start,[]]],seen=new Set([key(start)]);let solution;
+      for(let n=0;n<queue.length&&!solution;n++){const [t,steps]=queue[n];if(t.every(a=>!a.length||(a.length===3&&a.every(c=>c===a[0])))){solution=steps;break}for(let i=0;i<4;i++)for(let j=0;j<4;j++){if(i===j||!t[i].length||t[j].length===3||(t[j].length&&t[j].at(-1)!==t[i].at(-1)))continue;const next=t.map(a=>[...a]);next[j].push(next[i].pop());if(!seen.has(key(next))){seen.add(key(next));queue.push([next,[...steps,[i,j]]])}}}
+      assert(solution);
+      for(const [i,j] of solution){await buttons.nth(i).click();await buttons.nth(j).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      await p.waitForFunction(()=>document.querySelector('#status').textContent.includes('クリア'));
+      await p.waitForFunction(()=>localStorage.getItem(`kihamda-daily-clear-v1-sort-${todayInTokyo()}`)==='1');
+      await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
+      assert.equal(await p.locator('.next-daily a').getAttribute('href'),'play-swap.html?mode=daily');
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.locator('.next-daily a').click();await p.waitForFunction(()=>document.querySelector('#title').textContent==='たし算スワップ');
+      await p.goto(`${origin}/index.html`);await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      assert.equal(await p.locator('.daily-link').nth(7).locator('.daily-badge').count(),1);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await p.close();
+    }
+    // Complete the other four daily games through their real controls.
+    for (const width of [375,1280]) for (const [game,next,index] of [['swap','balance',0],['balance','circuit',1],['circuit','lights',2],['lights','garden',3]]) {
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      const query=game==='circuit'?'?difficulty=legacy&version=1':game==='lights'?'?mode=daily': '?mode=daily';
+      await p.goto(`${origin}/play-${game}.html${query}`);
+      await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      if(game==='swap') {
+        const goal=await p.evaluate(()=>generateDailySwap('2026-10-30').goal),cells=p.locator('#board > button');
+        for(let i=0;i<9;i++){const values=(await cells.allTextContents()).map(Number);if(values[i]!==goal[i]){await cells.nth(i).click();await cells.nth(values.indexOf(goal[i])).click();if((await p.locator('#status').textContent()).startsWith('クリア'))break}}
+      } else if(game==='balance') {
+        const order=await p.evaluate(()=>generateDailyBalance('2026-10-30'));
+        await p.locator('.balance-mode').nth(1).click();for(const i of order)await p.locator('.balance-choice').nth(i).click();await p.locator('.balance-submit').click();
+      } else if(game==='circuit') {
+        const turns=await p.evaluate(()=>generateCircuitPuzzle(2026,10,30).turns),cells=p.locator('#board button');
+        for(let i=0;i<turns.length;i++)for(let j=0;j<(4-turns[i])%4;j++){if((await p.locator('#status').textContent()).startsWith('クリア'))break;await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      } else {
+        const fixtures=JSON.parse(fs.readFileSync('ops/lights-fixtures.json','utf8')).normal,d=Math.floor(Date.UTC(2026,9,30)/86400000),solution=fixtures[(d+7*Math.floor(d/fixtures.length))%fixtures.length].solution;
+        for(const i of solution){await p.locator('#board button').nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      }
+      await p.waitForFunction(()=>/^(クリア！|正解！)/.test(document.querySelector('#status').textContent));
+      await p.waitForFunction(game=>localStorage.getItem(`kihamda-daily-clear-v1-${game}-2026-10-30`)==='1',game);
+      await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
+      assert.equal(await p.locator('.next-daily a').getAttribute('href'),`play-${next}.html${['balance','lights'].includes(next)?'?mode=daily':''}`);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.locator('.next-daily a').click();await p.waitForFunction(next=>new URL(location.href).pathname.includes(`play-${next}.html`) ,next);
+      await p.goto(`${origin}/index.html`);await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      assert.equal(await p.locator('.daily-link').nth(index).locator('.daily-badge').count(),1);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await p.close();
     }
     // Versioned swap records use the same replay validator as the game.
     {
@@ -684,7 +820,7 @@ const server = http.createServer((req, res) => {
       assert(await page.locator('#board button, #board canvas').count());
       assert.equal(await page.getByRole('link',{name:'このサイトについて'}).getAttribute('href'), '/site-info.html');
       assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'), `https://game.kihamda.net/play-${id}.html`);
-      assert.equal(await page.locator('meta[name=description]').getAttribute('content'), await page.locator('#instructions').textContent());
+      assert.equal(await page.locator('meta[name=description]').getAttribute('content'), (await page.locator('#instructions').textContent()) + ' 無料でブラウザから遊べます。');
       await page.locator('#restart').click();
       assert.equal(await page.locator('#title').textContent(), title);
     }
@@ -699,6 +835,7 @@ const server = http.createServer((req, res) => {
       await plain.goto(`${origin}/play-${id}.html`);
       assert(await plain.locator('#instructions').isVisible());
       assert(await plain.locator('noscript p').isVisible());
+      if (id === 'order' || id === 'dodge') assert(await plain.locator(`#${id}-guide`).isVisible());
     }
     await noJs.close();
     assert.deepEqual(errors, []);
