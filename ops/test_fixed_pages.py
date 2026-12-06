@@ -5,7 +5,7 @@ import struct
 from pathlib import Path
 import tempfile
 import unittest
-from fixed_pages import fixed_home, fixed_pages, social_images
+from fixed_pages import analytics_page, fixed_home, fixed_pages, social_images
 
 
 class Parser(HTMLParser):
@@ -25,6 +25,23 @@ class Parser(HTMLParser):
 
 
 class FixedPageTest(unittest.TestCase):
+    def test_analytics_is_opt_in_and_validated_on_all_game_entries(self):
+        site = Path(__file__).resolve().parents[1] / 'site'
+        release = 'a' * 40
+        measurement_id = 'G-' + '1' * 10
+        plain_pages = fixed_pages(site, release)
+        self.assertNotIn('googletagmanager.com', fixed_home(site, release, plain_pages).decode())
+        self.assertTrue(all(b'googletagmanager.com' not in page for page in plain_pages.values()))
+        pages = fixed_pages(site, release, measurement_id)
+        entries = [*pages.values(), fixed_home(site, release, pages, measurement_id),
+                   analytics_page((site / 'game.html').read_text(encoding='utf-8'), measurement_id).encode()]
+        for entry in entries:
+            self.assertEqual(entry.count(b'googletagmanager.com/gtag/js'), 1)
+            self.assertIn(measurement_id.encode(), entry)
+        for invalid in ['G-', 'G-abc', 'G-ABC"</script>', ' G-ABC']:
+            with self.assertRaises(ValueError):
+                analytics_page('<head></head>', invalid)
+
     def test_timing_guide_is_static_and_isolated(self):
         site = Path(__file__).resolve().parents[1] / 'site'
         pages = fixed_pages(site, 'a' * 40)

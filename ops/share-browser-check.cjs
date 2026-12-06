@@ -30,8 +30,11 @@ async function solve(page,game){
       assert(await page.locator('#copy-result').isHidden());await solve(page,game);assert(await page.locator('#copy-result').isVisible());
       await page.locator('#copy-result').click();await page.locator('#copy-feedback').waitFor({state:'visible'});assert.equal(await page.locator('#copy-feedback').textContent(),'結果をコピーしたよ');
       const text=await page.evaluate(()=>navigator.clipboard.readText());
-      assert.match(text,/#\d+ 2026-10-27 \d+手\r?\n🟩 クリア\r?\nhttps:\/\/game\.kihamda\.net\/play-/);
-      assert(text.endsWith(`play-${game}.html${game==='lights'?'?mode=daily&difficulty=normal&version=2':'?difficulty=normal&version=2'}`));
+      assert.equal(await page.evaluate(()=>shareProgressGrid('0回で正解')), '進捗（🟩 = 1回）\n⬜⬜⬜⬜⬜');
+      const capped=await page.evaluate(()=>shareProgressGrid('40手')); assert(capped.includes('25マスまで表示')); assert.equal([...capped.split('\n').slice(1).join('')].filter(cell=>cell==='🟩').length,25);
+      assert.match(text,/#\d+ 2026-10-27 \d+手\r?\n進捗（🟩 = 1手）\r?\n(?:[🟩⬜]+\r?\n)+https:\/\/game\.kihamda\.net\/play-/);
+      const count=Number(text.match(/(\d+)手/)[1]); const grid=text.split('\n').slice(2,-1).join(''); assert.equal([...grid].filter(cell=>cell==='🟩').length,Math.min(count,25));
+      assert(text.endsWith(`play-${game}.html${game==='lights'?'?mode=daily&difficulty=normal&version=2&date=2026-10-27':'?difficulty=normal&version=2&date=2026-10-27'}`));
       await page.reload();if(['garden','lights'].includes(game))await page.waitForFunction(()=>document.querySelectorAll('#board button').length&&!document.querySelector('#restart').disabled);assert(await page.locator('#copy-result').isVisible());
       await page.locator('#restart').click();if(['garden','lights'].includes(game))await page.waitForFunction(()=>!document.querySelector('#restart').disabled);assert(await page.locator('#copy-result').isHidden());assert(await page.locator('#copy-feedback').isHidden());
     }

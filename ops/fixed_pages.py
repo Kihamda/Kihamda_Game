@@ -10,6 +10,19 @@ from pathlib import Path
 BASE_URL = 'https://game.kihamda.net/'
 
 
+def analytics_page(page, measurement_id=''):
+    """Add the Google tag only when an explicitly configured ID is valid."""
+    if not measurement_id:
+        return page
+    if not re.fullmatch(r'G-[A-Z0-9]+', measurement_id):
+        raise ValueError('Invalid GA4 measurement ID')
+    tag = (f'<script async src="https://www.googletagmanager.com/gtag/js?id={measurement_id}"></script>'
+           '<script>window.dataLayer=window.dataLayer||[];'
+           'function gtag(){dataLayer.push(arguments)}'
+           f"gtag('js',new Date());gtag('config','{measurement_id}');</script>")
+    return page.replace('</head>', tag + '</head>')
+
+
 def read_catalog(site):
     catalog_js = (site / 'catalog.js').read_text(encoding='utf-8').strip()
     prefix = 'const gameCatalog = '
@@ -180,7 +193,7 @@ def json_ld(data):
     return '<script type="application/ld+json">' + json.dumps(data, ensure_ascii=False).replace('<', '\\u003c') + '</script>'
 
 
-def fixed_pages(site, release):
+def fixed_pages(site, release, measurement_id=''):
     if not re.fullmatch(r'[a-f0-9]{40}', release):
         raise ValueError('Invalid release identifier')
     catalog = read_catalog(site)
@@ -217,11 +230,11 @@ def fixed_pages(site, release):
         tags += json_ld({'@context': 'https://schema.org', '@type': 'VideoGame', 'name': metadata['title'], 'description': description, 'url': url, 'image': image, 'applicationCategory': 'Game', 'operatingSystem': 'Web browser', 'offers': {'@type': 'Offer', 'price': '0', 'priceCurrency': 'JPY'}})
         tags += json_ld({'@context': 'https://schema.org', '@type': 'BreadcrumbList', 'itemListElement': [{'@type': 'ListItem', 'position': 1, 'name': 'Kihamda Games', 'item': BASE_URL}, {'@type': 'ListItem', 'position': 2, 'name': metadata['title'], 'item': url}]})
         page = page.replace('</head>', tags + '</head>')
-        result[f'play-{game}.html'] = page.encode('utf-8')
+        result[f'play-{game}.html'] = analytics_page(page, measurement_id).encode('utf-8')
     return result
 
 
-def fixed_home(site, release, pages):
+def fixed_home(site, release, pages, measurement_id=''):
     home = (site / 'index.html').read_text(encoding='utf-8')
     for name in pages:
         game = name.removeprefix('play-').removesuffix('.html')
@@ -235,7 +248,7 @@ def fixed_home(site, release, pages):
     home = home.replace("'sort-levels.json'", f"'/kg-releases/{release}/sort-levels.json'")
     home = home.replace('href="about.html"', 'href="/site-info.html"')
     home = home.replace('content="https://game.kihamda.net/og-home.png"', f'content="{BASE_URL}kg-releases/{release}/og-home.png"')
-    return home.encode('utf-8')
+    return analytics_page(home, measurement_id).encode('utf-8')
 
 
 def fixed_info(site, release):
