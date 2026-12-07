@@ -1674,6 +1674,7 @@ function memoryFive(reset){
     if(state.locked||state.matched.includes(i)||state.open.includes(i))return;
     if(!isCurrent()){if(event?.detail===0)(board.querySelector(':scope > button:not(:disabled)')||restart).focus();return}
     state.open.push(i);
+    markGameStarted();
     if(state.open.length===2){
       state.turns++;const [a,b]=state.open;
       if(pairMatches(state.cards[a],state.cards[b],matchedCount())){
@@ -1774,7 +1775,7 @@ function slideFive(reset){
     state.history.push({tiles:[...state.tiles],phase:state.phase});state.actions.push(state.tiles[i]);
     [state.tiles[empty],state.tiles[i]]=[state.tiles[i],state.tiles[empty]];
     if(staged&&!state.phase&&state.tiles.slice(0,3).join('')==='876')state.phase=true;
-    persist();render();if(needsFocus)(isWon()?restart:buttons[empty]).focus();
+    persist();markGameStarted();render();if(needsFocus)(isWon()?restart:buttons[empty]).focus();
   }));
   function isWon(){return state.tiles.join('')===solved&&(!staged||state.phase)}
   undo.addEventListener('click',event=>{
@@ -1937,18 +1938,23 @@ function shareProgressGrid(result) {
 }
 function offerCopy(text) {
   const dailyDate=category.textContent.match(/^今日のパズル (\d{4}-\d{2}-\d{2})$/)?.[1];
-  if (dailyDate===todayInTokyo() && ['swap','balance','circuit','lights','garden','sum','path','sort'].includes(id) && /^(クリア！|ゴール！|正解！)/.test(status.textContent)) {
+  const isDailyResult=dailyDate===todayInTokyo() && /^(クリア！|ゴール！|正解！)/.test(status.textContent);
+  const shareDate=isDailyResult?dailyDate:sumDate;
+  if (shareDate!==null && ['swap','balance','circuit','lights','garden','sum','path','sort'].includes(id) && (isDailyResult||sumDate!==null)) {
     const [result,url]=text.split('\n');
-    const level=new URL(url).searchParams.get('difficulty')||'normal';
+    const shareParams=new URL(url).searchParams;
+    const level=shareParams.get('difficulty')||'normal';
     const label={easy:'かんたん',normal:'ふつう',hard:'難関',oni:'鬼',kiwami:'極',legacy:'以前の問題'}[level];
-    const number=Math.floor(Date.parse(`${dailyDate}T00:00:00Z`)/86400000)+1;
-    text=`${result.replace(dailyDate, `#${number} ${dailyDate}`)}${label&&!result.includes(label)?` ${label}`:''}\n${shareProgressGrid(result)}\n${url}`;
+    const number=Math.floor(Date.parse(`${shareDate}T00:00:00Z`)/86400000)+1;
+    const legacyNote=level==='legacy'&&!shareParams.has('date')?'\nリンク先は開いた日の以前の問題だよ':'';
+    text=`${result.replace(shareDate, `${label&&!result.includes(label)?`${label} `:''}#${number} ${shareDate}`)}\n${shareProgressGrid(result)}${legacyNote}\n${url}`;
+  }
+  if (isDailyResult && ['swap','balance','circuit','lights','garden','sum','path','sort'].includes(id)) {
     try {
       const key=`kihamda-daily-clear-v1-${id}-${dailyDate}`;
       if (localStorage.getItem(key)===null) localStorage.setItem(key,'1');
     } catch (_) { /* The game remains playable when storage is unavailable. */ }
   }
-  if(['sum','path','garden','circuit','sort','lights','swap','balance'].includes(id) && sumDate!==null){const [result,url]=text.split('\n');const number=Math.floor(Date.parse(`${sumDate}T00:00:00Z`)/86400000)+1;const label=id==='balance'&&balanceDifficulty==='normal'?' ふつう':'';text=`${result.replace(sumDate, `#${number} ${sumDate}`)}${label}\n${shareProgressGrid(result)}\n${url}`;}
   copyResult.hidden = false;
   const shareResult=document.querySelector('#share-result'), shareX=document.querySelector('#share-x');
   shareResult.hidden=typeof navigator.share!=='function';
@@ -3395,6 +3401,7 @@ function setDailyLink(game, label) {
   dailyLink.dataset.game = game;
 }
 // Saved progress is considered only after the game's own parser validates it.
+let swapModelLoading;
 async function findUntouchedDaily() {
   const candidates = dailyOrder.filter(game => game !== id);
   const date = todayInTokyo();
@@ -3517,6 +3524,21 @@ async function findUntouchedDaily() {
         const puzzle=generateCircuitPuzzle(...day.split('-').map(Number));
         return day<date || !circuitSolved(puzzle.masks.map((mask,i)=>rotateCircuit(mask,record.turns[i])),3,puzzle.start ?? 0,puzzle.end ?? 8);
       } catch (_) { return false; }
+    }
+    // Fixed pages load the swap model only when an existing record needs validation.
+    if (candidates.includes('swap') && typeof swapFive === 'undefined' &&
+        Array.from({length:localStorage.length}, (_,i)=>localStorage.key(i)).some(key=>
+          /^kihamda-swap-v1-(easy|normal|hard|oni|kiwami)-daily(?:-previous)?$/.test(key))) {
+      const gameScript=[...document.querySelectorAll('script[src]')].find(script=>/\/game(?:-no-shift|-three|-number|-mirror|-series|-shift)?\.js$/.test(new URL(script.src).pathname));
+      if (!gameScript) throw Error('swap model path unavailable');
+      swapModelLoading ||= new Promise((resolve,reject)=>{
+        const script=document.createElement('script');
+        script.src=new URL('swap-five.js',gameScript.src).href;
+        script.onload=resolve; script.onerror=()=>reject(Error('swap model unavailable'));
+        document.head.append(script);
+      }).catch(error=>{swapModelLoading=null;throw error});
+      await swapModelLoading;
+      if (typeof swapFive === 'undefined') throw Error('swap model unavailable');
     }
     for (let i=0; i<localStorage.length; i++) {
       const key=localStorage.key(i);
@@ -3664,7 +3686,7 @@ function markGameStarted() {
 // Count a played round only after an actual board action, never from restored results.
 board.addEventListener('click', event => {
   const button=event.target.closest('button');
-  if (['number','dodge','timing','series','shift','sort','path','sum','mirror','swap','balance','code','recall'].includes(id) || (id==='three' && threeMode==='solo') || !button || button.disabled || button.getAttribute('aria-disabled')==='true' || button.matches('.code-undo, .balance-mode') || isGameClear(status.textContent)) return;
+  if (['number','dodge','timing','series','shift','sort','path','sum','mirror','swap','balance','code','recall','memory','slide'].includes(id) || (id==='three' && threeMode==='solo') || !button || button.disabled || button.getAttribute('aria-disabled')==='true' || button.matches('.code-undo, .balance-mode') || isGameClear(status.textContent)) return;
   markGameStarted();
 }, true);
 function updateNextGames() {
