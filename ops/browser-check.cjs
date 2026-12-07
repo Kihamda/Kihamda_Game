@@ -41,7 +41,7 @@ const server = http.createServer((req, res) => {
       await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
       await p.locator('#share-result').click();
       const shared=await p.evaluate(()=>window.shared.text);
-      assert(shared.includes('🟩 クリア'));
+      assert(shared.includes('進捗（🟩 = 1手）\n🟩🟩🟩⬜⬜'));
       const xUrl=new URL(await p.locator('#share-x').getAttribute('href'));
       assert.equal(xUrl.origin,'https://twitter.com');
       assert.equal(xUrl.searchParams.get('text'),shared);

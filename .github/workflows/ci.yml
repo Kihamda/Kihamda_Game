@@ -277,6 +277,7 @@ jobs:
           node ops/sort-progress-review-rollover-check.cjs
           node ops/sort-five-limit-check.cjs
           python3 ops/build_preview.py
+          SITE_DIR=preview node ops/share-browser-check.cjs
           SITE_DIR=preview node ops/home-filter-check.cjs
           node ops/fixed-browser-check.cjs
           SITE_DIR=preview node ops/mirror-five-ui-check.cjs

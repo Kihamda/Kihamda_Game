@@ -7,7 +7,7 @@ import os
 import re
 import ssl
 import time
-from fixed_pages import fixed_home, fixed_info, fixed_pages, social_images
+from fixed_pages import analytics_page, fixed_home, fixed_info, fixed_pages, social_images
 from promote import promote
 
 commit = os.environ['GITHUB_SHA']
@@ -16,9 +16,11 @@ if not re.fullmatch(r'[a-f0-9]{40}', commit):
 prefix = f'kg-releases/{commit}'
 source = Path('site')
 files = {name: (source / name).read_bytes() for name in ('game.html', 'catalog.js', 'swap-five.js', 'game.js', 'garden-levels.json', 'sum-levels.json', 'path-levels.json', 'sort-levels.json', 'style.css', 'about.html')}
-pages = fixed_pages(source, commit)
+measurement_id = os.environ.get('GA4_MEASUREMENT_ID', '')
+files['game.html'] = analytics_page(files['game.html'].decode('utf-8'), measurement_id).encode('utf-8')
+pages = fixed_pages(source, commit, measurement_id)
 files.update(social_images([name[5:-5] for name in pages]))
-home = fixed_home(source, commit, pages)
+home = fixed_home(source, commit, pages, measurement_id)
 files['index.html'] = home
 ads = (source / 'ads.txt').read_bytes()
 sitemap = ('<?xml version="1.0" encoding="UTF-8"?>\n'
