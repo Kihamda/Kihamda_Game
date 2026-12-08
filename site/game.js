@@ -1597,7 +1597,7 @@ function orderFive(){
     if(aborted||finished)return;
     if(n!==seq[index]){errors++;announcement.textContent='ちがうよ';render();return}
     const needsFocus=event?.detail===0&&document.activeElement===buttons[nums.indexOf(n)];
-    if(index===0)started=performance.now();index++;hintValue=null;
+    if(index===0){started=performance.now();markGameStarted()}index++;hintValue=null;
     if(index===seq.length){finished=true;hint.disabled=true;if(mode!=='easy'){
       const seconds=(performance.now()-started)/1000,key=`kihamda-order-${mode}-v2-${errors?'errors':'perfect'}-${hints?'hint':'plain'}`;
       const categoryBest=updateBest(key,seconds),condition=`${errors?'まちがいあり':'まちがいなし'}・${hints?'ヒントあり':'ヒントなし'}`;
@@ -1939,8 +1939,9 @@ function shareProgressGrid(result) {
 function offerCopy(text) {
   const dailyDate=category.textContent.match(/^今日のパズル (\d{4}-\d{2}-\d{2})$/)?.[1];
   const isDailyResult=dailyDate===todayInTokyo() && /^(クリア！|ゴール！|正解！)/.test(status.textContent);
-  const shareDate=isDailyResult?dailyDate:sumDate;
-  if (shareDate!==null && ['swap','balance','circuit','lights','garden','sum','path','sort'].includes(id) && (isDailyResult||sumDate!==null)) {
+  const challengeDate=category.textContent.match(/^チャレンジ (\d{4}-\d{2}-\d{2})$/)?.[1];
+  const shareDate=isDailyResult?dailyDate:challengeDate;
+  if (shareDate && ['swap','balance','circuit','lights','garden','sum','path','sort'].includes(id)) {
     const [result,url]=text.split('\n');
     const shareParams=new URL(url).searchParams;
     const level=shareParams.get('difficulty')||'normal';
@@ -1956,17 +1957,26 @@ function offerCopy(text) {
     } catch (_) { /* The game remains playable when storage is unavailable. */ }
   }
   copyResult.hidden = false;
+  document.querySelector('#manual-copy')?.remove();
   const shareResult=document.querySelector('#share-result'), shareX=document.querySelector('#share-x');
   shareResult.hidden=typeof navigator.share!=='function';
   shareX.href=`https://twitter.com/intent/tweet?${new URLSearchParams({text})}`;
+  let copyAttempt = 0;
   const copyHandler = async () => {
-    const generation = runGeneration;
+    const generation = runGeneration, attempt = ++copyAttempt;
     let message;
     try { await navigator.clipboard.writeText(text); message = '結果をコピーしたよ'; }
     catch (_) { message = 'コピーできなかったよ'; }
-    if (generation !== runGeneration || copyResult.onclick !== copyHandler || copyResult.hidden || (['path','sum'].includes(id) && activeDailyDate!==null && activeDailyDate!==todayInTokyo())) return;
+    if (attempt !== copyAttempt || generation !== runGeneration || copyResult.onclick !== copyHandler || copyResult.hidden || (['path','sum'].includes(id) && activeDailyDate!==null && activeDailyDate!==todayInTokyo())) return;
     copyFeedback.textContent = message;
     copyFeedback.hidden = false;
+    document.querySelector('#manual-copy')?.remove();
+    if (message !== '結果をコピーしたよ') {
+      const wrapper=document.createElement('div'),label=document.createElement('label'),manual=document.createElement('textarea');
+      wrapper.id='manual-copy';label.htmlFor='manual-copy-text';label.textContent='下の文章を選んでコピーしてね';
+      manual.id='manual-copy-text';manual.readOnly=true;manual.rows=5;manual.value=text;
+      wrapper.append(label,manual);copyFeedback.after(wrapper);manual.focus();manual.select();
+    }
   };
   copyResult.onclick = copyHandler;
   shareResult.onclick=async()=>{
@@ -2335,7 +2345,7 @@ async function gardenFive(reset){
   restart.disabled=false;gardenRestartGuard=async event=>{if(busy||stopped)return;copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true;cells=Array(size*size).fill(0);moves=0;if(await persist()){render();if(event?.detail===0)restart.focus()}};
 
   const clue=(value,label)=>{const el=document.createElement('span');el.className='garden-clue';el.textContent=value;el.setAttribute('aria-label',label);board.append(el)};clue('','');cols.forEach((v,c)=>clue(v,`${c+1}列の目標 ${v}`));const buttons=[];
-  for(let r=0;r<size;r++){clue(rows[r],`${r+1}行の目標 ${rows[r]}`);for(let c=0;c<size;c++){const i=r*size+c;buttons.push(button('',async event=>{if(busy||stopped||cells.every((v,j)=>(v===1)===Boolean(solution&(1<<j))))return;cells[i]=cells[i]===mode?0:mode;moves++;if(await persist()){render();if(event.detail===0)buttons[i].focus()}}))}}
+  for(let r=0;r<size;r++){clue(rows[r],`${r+1}行の目標 ${rows[r]}`);for(let c=0;c<size;c++){const i=r*size+c;buttons.push(button('',async event=>{if(busy||stopped||cells.every((v,j)=>(v===1)===Boolean(solution&(1<<j))))return;cells[i]=cells[i]===mode?0:mode;moves++;if(await persist()){markGameStarted();render();if(event.detail===0)buttons[i].focus()}}))}}
   function render(){const won=cells.every((v,i)=>(v===1)===Boolean(solution&(1<<i)));buttons.forEach((b,i)=>{const r=Math.floor(i/size),c=i%size,mark=diagonal?[r===c?'↘':'',r+c===size-1?'↙':''].join(''):'';b.className=`${cells[i]===1?'on':cells[i]===2?'garden-mark':''}${extreme&&r<2&&c<2?' garden-region':''}`;b.replaceChildren();const text=document.createElement('span');text.textContent=cells[i]===1?'✿':cells[i]===2?'×':'·';b.append(text);if(mark){const tag=document.createElement('span');tag.className='garden-diagonal';tag.textContent=mark;tag.setAttribute('aria-hidden','true');b.append(tag)}b.onfocus=()=>{if(extreme&&i!==12)buttons[size*size-1-i].classList.add('garden-pair')};b.onblur=()=>{buttons.forEach(x=>x.classList.remove('garden-pair'))};b.setAttribute('aria-pressed',String(cells[i]!==0));b.setAttribute('aria-label',`${r+1}行${c+1}列 ${cells[i]===1?'花':cells[i]===2?'空きメモ':'未選択'} 行の目標${rows[r]} 列の目標${cols[c]}${mark?` ${mark}の対角線`:''}${extreme&&i!==12?` 点対称は${size-r}行${size-c}列`:''}`)});const focused=buttons.indexOf(document.activeElement);if(extreme&&focused>=0&&focused!==12)buttons[size*size-1-focused].classList.add('garden-pair');status.textContent=won?`クリア！ ${moves}手で咲かせたよ`:`${moves}手`;if(won)offerCopy(`かずの花壇 ${gardenLabels[gardenDifficulty]} ${date} ${moves}手\nhttps://game.kihamda.net/play-garden.html?difficulty=${gardenDifficulty}&version=2&date=${date}`);else{copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true}}
   if(reset){await gardenRestartGuard();if(!isCurrent()||stopped)return}else render();
 }
@@ -2383,7 +2393,7 @@ const games = {
     }
     for(let i=0;i<9;i++)buttons.push(button('',event=>{
       if(finished||cells[i])return;
-      const placed=turn;cells[i]=placed;let reply=null;
+      const placed=turn;cells[i]=placed;markGameStarted();let reply=null;
       if(threeMode==='solo' && !threeWinner(cells)&&cells.some(value=>value===null)){reply=chooseThreeMove(cells);cells[reply]='computer';}
       if(threeMode==='duo')turn=turn==='player'?'computer':'player';
       const who=threeMode==='duo'?markName(placed):'あなた';
@@ -2850,7 +2860,7 @@ const games = {
     cleanup=()=>{group.remove();legacyButton?.remove();notice?.remove()};
     if(progress){if(reset)progress.clear();const saved=progress.load();if(saved){cells=saved.cells;moves=saved.moves}}
     board.dataset.lightsSize=size;board.style.setProperty('--lights-columns',size);
-    const buttons=cells.map((_,i)=>button('',()=>{if(!cells.some(Boolean))return;toggle(i);moves++;if(progress&&!progress.save(cells,moves)){recoverDailyConflict();return}render()}));
+    const buttons=cells.map((_,i)=>button('',()=>{if(!cells.some(Boolean))return;toggle(i);moves++;if(progress&&!progress.save(cells,moves)){recoverDailyConflict();return}markGameStarted();render()}));
     function render(){const won=!cells.some(Boolean);cells.forEach((on,i)=>{buttons[i].className=on?'on':'';buttons[i].textContent=on?'✦':'·';buttons[i].setAttribute('aria-disabled',String(won));buttons[i].setAttribute('aria-label',`${Math.floor(i/size)+1}行${i%size+1}列 ${on?'点灯':'消灯'}`)});status.textContent=cells.some(Boolean)?`${moves}手`:`クリア！ ${moves}手で消せたよ`;if((progress||lightsDate!==null)&&!cells.some(Boolean))offerCopy(`ひかりのスイッチ ${{easy:'かんたん',normal:'ふつう',hard:'難関',oni:'鬼',kiwami:'極',legacy:'以前の問題'}[lightsDifficulty]} ${dailyDate} ${moves}手\nhttps://game.kihamda.net/play-lights.html?mode=daily&difficulty=${lightsDifficulty}&version=${lightsDifficulty==='legacy'?'1':'2'}${lightsDifficulty==='legacy'?'':`&date=${dailyDate}`}`)}render();
   },
   memory(reset) { return memoryFive(reset); },
@@ -2923,7 +2933,7 @@ const games = {
       const group=affected(i);
       for(const j of group)turns[j]=(turns[j]+1)%4; moves++;
       if(!storage.save({turns,moves})){recoverDailyConflict();return;}
-      render();
+      markGameStarted();render();
     }));
     if(['hard','normal','oni','kiwami'].includes(circuitDifficulty)) {
       const highlight=i=>{const selected=i===null?[]:affected(i);buttons.forEach((b,j)=>b.classList.toggle('circuit-affected',selected.includes(j)));};
@@ -3036,13 +3046,14 @@ const games = {
       if(busy||stopped||(connected&&!current())||won||moveLimit!==null&&actions.length>=moveLimit)return;
       if(selected===null) {
         if(!tubes[index].length){status.textContent='玉のあるボトルを選んでね';return;}
-        markGameStarted();selected=index;
+        selected=index;
       } else if(selected===index) selected=null;
       else {
         if(!canMove(tubes,selected,index)) {status.textContent='空きか、同じ色の上に移してね';return;}
         history.push(tubes.map(t=>[...t]));actions.push([selected,index]);
         tubes[index].push(tubes[selected].pop());selected=null;
         if(!await save()){if(generation!==runGeneration||(connected&&!current()))return;if(connected){stopped=true;status.textContent='記録を保存できないよ。画面を開き直してね。'}else recoverDailyConflict();return;}
+        if(generation===runGeneration&&(!connected||current()))markGameStarted();
       }
       if(generation===runGeneration&&(!connected||current()))render();
     }));
@@ -3095,7 +3106,7 @@ const games = {
     const clue=(value,kind,index)=>{const el=document.createElement('span');el.className='garden-clue';el.textContent=value;el.setAttribute('aria-label',`${kind}${index+1}の目標 ${value}`);board.append(el);};
     const corner=document.createElement('span');corner.setAttribute('aria-hidden','true');board.append(corner); cols.forEach((v,i)=>clue(v,'列',i));
     const buttons=[];
-    for(let r=0;r<4;r++) { clue(rows[r],'行',r); for(let c=0;c<4;c++) { const i=r*4+c; buttons.push(button('',()=>{if(won)return;cells[i]=!cells[i];moves++;if(!progress.save(cells,moves)){recoverDailyConflict();return;}render();})); } }
+    for(let r=0;r<4;r++) { clue(rows[r],'行',r); for(let c=0;c<4;c++) { const i=r*4+c; buttons.push(button('',()=>{if(won)return;cells[i]=!cells[i];moves++;if(!progress.save(cells,moves)){recoverDailyConflict();return;}markGameStarted();render();})); } }
     function render() {
       won=cells.every((on,i)=>Number(on)===((solution>>i)&1));
       cells.forEach((on,i)=>{const b=buttons[i];b.className=on?'on':'';b.textContent=on?'✿':'·';b.setAttribute('aria-pressed',String(on));b.setAttribute('aria-label',`${Math.floor(i/4)+1}行${i%4+1}列 ${on?'花あり':'空き'}、行の目標 ${rows[Math.floor(i/4)]}、列の目標 ${cols[i%4]}`);});
@@ -3683,12 +3694,6 @@ function markGameStarted() {
   const mode=category.textContent.startsWith('今日のパズル')?'daily':category.textContent.startsWith('チャレンジ')?'challenge':'normal';
   trackGameEvent('game_start', {mode});
 }
-// Count a played round only after an actual board action, never from restored results.
-board.addEventListener('click', event => {
-  const button=event.target.closest('button');
-  if (['number','dodge','timing','series','shift','sort','path','sum','mirror','swap','balance','code','recall','memory','slide'].includes(id) || (id==='three' && threeMode==='solo') || !button || button.disabled || button.getAttribute('aria-disabled')==='true' || button.matches('.code-undo, .balance-mode') || isGameClear(status.textContent)) return;
-  markGameStarted();
-}, true);
 function updateNextGames() {
   const result = status.textContent;
   const cleared = isGameClear(result);
@@ -3738,7 +3743,7 @@ function gardenFiveVolatile(reset){
   const tools=document.createElement('div');tools.className='garden-tools';tools.setAttribute('role','group');tools.setAttribute('aria-label','置くもの');let mode=1;for(const [value,label] of [[1,'花を置く'],[2,'空きをメモ']]){const b=document.createElement('button');b.type='button';b.textContent=label;b.setAttribute('aria-pressed',String(value===mode));b.addEventListener('click',()=>{mode=value;for(const [i,x] of [...tools.children].entries())x.setAttribute('aria-pressed',String(i+1===mode))});tools.append(b)}status.before(tools);let hints=null;if(diagonal){hints=document.createElement('p');hints.className='garden-extra';hints.textContent=`↘ ${diag}個・↙ ${anti}個${extreme?`　枠の4マスは${region}個。選んだマスの対称位置は橙の枠`:''}`;status.before(hints)}cleanup=()=>{removeModes();tools.remove();hints?.remove()};
   board.classList.add('garden');board.dataset.gardenSize=size;board.style.setProperty('--garden-size',size);let cells=Array(size*size).fill(0),moves=0;const valid=saved=>Array.isArray(saved.cells)&&saved.cells.length===size*size&&saved.cells.every(v=>[0,1,2].includes(v))&&Number.isSafeInteger(saved.moves)&&saved.moves>=0;const storage={load:()=>null,clear:()=>true,save:()=>true,isCurrent:()=>true};
   const clue=(value,label)=>{const el=document.createElement('span');el.className='garden-clue';el.textContent=value;el.setAttribute('aria-label',label);board.append(el)};clue('','');cols.forEach((v,c)=>clue(v,`${c+1}列の目標 ${v}`));const buttons=[];
-  for(let r=0;r<size;r++){clue(rows[r],`${r+1}行の目標 ${rows[r]}`);for(let c=0;c<size;c++){const i=r*size+c;buttons.push(button('',()=>{if(cells.every((v,j)=>(v===1)===Boolean(solution&(1<<j))))return;cells[i]=cells[i]===mode?0:mode;moves++;if(!storage.save({cells,moves})){recoverDailyConflict();return}render()}))}}
+  for(let r=0;r<size;r++){clue(rows[r],`${r+1}行の目標 ${rows[r]}`);for(let c=0;c<size;c++){const i=r*size+c;buttons.push(button('',()=>{if(cells.every((v,j)=>(v===1)===Boolean(solution&(1<<j))))return;cells[i]=cells[i]===mode?0:mode;moves++;if(!storage.save({cells,moves})){recoverDailyConflict();return}markGameStarted();render()}))}}
   function render(){const won=cells.every((v,i)=>(v===1)===Boolean(solution&(1<<i)));buttons.forEach((b,i)=>{const r=Math.floor(i/size),c=i%size,mark=diagonal?[r===c?'↘':'',r+c===size-1?'↙':''].join(''):'';b.className=`${cells[i]===1?'on':cells[i]===2?'garden-mark':''}${extreme&&r<2&&c<2?' garden-region':''}`;b.replaceChildren();const text=document.createElement('span');text.textContent=cells[i]===1?'✿':cells[i]===2?'×':'·';b.append(text);if(mark){const tag=document.createElement('span');tag.className='garden-diagonal';tag.textContent=mark;tag.setAttribute('aria-hidden','true');b.append(tag)}b.onfocus=()=>{if(extreme&&i!==12)buttons[size*size-1-i].classList.add('garden-pair')};b.onblur=()=>{buttons.forEach(x=>x.classList.remove('garden-pair'))};b.setAttribute('aria-pressed',String(cells[i]!==0));b.setAttribute('aria-label',`${r+1}行${c+1}列 ${cells[i]===1?'花':cells[i]===2?'空きメモ':'未選択'} 行の目標${rows[r]} 列の目標${cols[c]}${mark?` ${mark}の対角線`:''}${extreme&&i!==12?` 点対称は${size-r}行${size-c}列`:''}`)});const focused=buttons.indexOf(document.activeElement);if(extreme&&focused>=0&&focused!==12)buttons[size*size-1-focused].classList.add('garden-pair');status.textContent=won?`クリア！ ${moves}手で咲かせたよ`:`${moves}手`;if(won)offerCopy(`かずの花壇 ${gardenLabels[gardenDifficulty]} ${date} ${moves}手\nhttps://game.kihamda.net/play-garden.html?difficulty=${gardenDifficulty}&version=2&date=${date}`);else{copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true}}
   render();
 }
@@ -3773,7 +3778,7 @@ async function lightsFive(reset) {
     archiveButton.onclick=event=>{if(busy||stopped||!isCurrent())return;busy=true;restart.disabled=true;board.querySelectorAll('button').forEach(b=>b.disabled=true);document.querySelectorAll('.lights-modes button,.circuit-legacy').forEach(b=>b.disabled=true);archiveButton.disabled=true;const section=document.createElement('section'),returnButton=document.createElement('button'),content=document.createElement('div');section.className='sum-recovery';returnButton.type='button';returnButton.textContent='ゲームに戻る';returnButton.onclick=()=>start();section.append(returnButton,content);archiveButton.after(section);const prior=cleanup;cleanup=()=>{section.remove();prior()};status.textContent='退避した記録';if(event.detail===0)returnButton.focus();const guard=()=>isCurrent()&&!stopped&&capture.guard.check()==='clean';const valid=record=>lightsRecoveryModules.createParser()(['lights',selected,'v2'].join('-'),[JSON.stringify(record),null]).state==='ready';openSumArchiveReview({db,id:['lights',selected,'v2'].join('-'),valid,guard,container:content,describe:record=>describeLightsRecord(record,selected),readMulti:recoveryModules.readMultiArchive,expectedMeta:JSON.stringify(progress.loaded.meta),onRestored:()=>{returnButton.textContent='復元した記録を開く'}})};
     restart.disabled=false;lightsRestartGuard=async event=>{if(busy||stopped)return;copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true;cells=initial.slice();moves=0;if(await persist()){render();if(event?.detail===0)restart.focus()}};
     board.dataset.lightsSize=size;board.style.setProperty('--lights-columns',size);
-    const buttons=cells.map((_,i)=>button('',async event=>{if(busy||stopped||!cells.some(Boolean))return;toggle(i);moves++;if(await persist()){render();if(event.detail===0)buttons[i].focus()}}));
+    const buttons=cells.map((_,i)=>button('',async event=>{if(busy||stopped||!cells.some(Boolean))return;toggle(i);moves++;if(await persist()){markGameStarted();render();if(event.detail===0)buttons[i].focus()}}));
     function render(){const won=!cells.some(Boolean);cells.forEach((on,i)=>{buttons[i].className=on?'on':'';buttons[i].textContent=on?'✦':'·';buttons[i].setAttribute('aria-disabled',String(won));buttons[i].setAttribute('aria-label',`${Math.floor(i/size)+1}行${i%size+1}列 ${on?'点灯':'消灯'}`)});status.textContent=cells.some(Boolean)?`${moves}手`:`クリア！ ${moves}手で消せたよ`;if(progress&&!cells.some(Boolean))offerCopy(`ひかりのスイッチ ${{easy:'かんたん',normal:'ふつう',hard:'難関',oni:'鬼',kiwami:'極',legacy:'以前の問題'}[lightsDifficulty]} ${dailyDate} ${moves}手\nhttps://game.kihamda.net/play-lights.html?mode=daily&difficulty=${lightsDifficulty}&version=${lightsDifficulty==='legacy'?'1':'2'}&date=${dailyDate}`)}if(reset)await lightsRestartGuard();else render();
 }
 async function circuitFive(reset) {
@@ -3846,7 +3851,7 @@ async function circuitFive(reset) {
       if(busy||stopped||!current()||circuitSolved(masks.map((mask,j)=>rotateCircuit(mask,turns[j])),size,begin,end)) return;
       const group=affected(i);
       for(const j of group)turns[j]=(turns[j]+1)%4; moves++;
-      if(await persist()){render();if(event.detail===0)buttons[i].focus()}
+      if(await persist()){markGameStarted();render();if(event.detail===0)buttons[i].focus()}
     }));
     if(['hard','normal','oni','kiwami'].includes(circuitDifficulty)) {
       const highlight=i=>{const selected=i===null?[]:affected(i);buttons.forEach((b,j)=>b.classList.toggle('circuit-affected',selected.includes(j)));};

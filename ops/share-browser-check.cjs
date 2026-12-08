@@ -1,5 +1,5 @@
 const { chromium }=require('playwright');
-const http=require('http'),fs=require('fs'),path=require('path'),assert=require('assert');
+const http=require('http'),fs=require('fs'),path=require('path'),assert=require('assert'),{execFileSync}=require('child_process');
 const root=path.resolve(process.env.SITE_DIR||'site');
 const gameUrl=(origin,game)=>`${origin}/${process.env.SITE_DIR?`play-${game}.html`:`game.html?game=${game}`}${game==='lights'?(process.env.SITE_DIR?'?mode=daily':'&mode=daily'):''}`;
 const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep))return res.writeHead(400).end();fs.readFile(file,(error,data)=>{if(error)return res.writeHead(404).end();res.setHeader('Content-Type',{'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript'}[path.extname(file)]||'application/octet-stream');res.end(data)})});
@@ -25,6 +25,31 @@ async function solve(page,game,partial=false){
   await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
   try{
     const origin=`http://127.0.0.1:${server.address().port}`,context=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),page=await context.newPage();
+    if(process.env.CHECK_GENERATED_ANALYTICS){
+      const measurementId='G-'+'1'.repeat(10),requests=[];
+      await context.route('**/*',async route=>{
+        const url=route.request().url();
+        if(url.startsWith(origin+'/'))return route.continue();
+        requests.push(url);
+        if(url===`https://www.googletagmanager.com/gtag/js?id=${measurementId}`)return route.fulfill({status:200,contentType:'application/javascript',body:''});
+        return route.abort();
+      });
+      const games=['three','number','dodge','timing','series','shift','sort','path','sum','mirror','swap','balance','code','recall','memory','slide','circuit','garden','lights','order'];
+      const entries=['/index.html',...games.map(game=>`/play-${game}.html`),`/kg-releases/${'a'.repeat(40)}/game.html?game=garden`];
+      for(const entry of entries){
+        const before=requests.length;
+        await page.goto(origin+entry,{waitUntil:'networkidle'});
+        assert.deepEqual(requests.slice(before),[`https://www.googletagmanager.com/gtag/js?id=${measurementId}`],`${entry}: only the intercepted tag may be requested`);
+        const queue=await page.evaluate(()=>Array.from(window.dataLayer||[],entry=>Array.from(entry)));
+        assert.equal(queue[0][0],'js',`${entry}: tag initialization`);
+        assert.deepEqual(queue[1],['config',measurementId],`${entry}: tag configuration`);
+      }
+      await page.goto(origin+'/play-garden.html');await solve(page,'garden');
+      const events=await page.evaluate(()=>Array.from(window.dataLayer,entry=>Array.from(entry)).filter(entry=>entry[0]==='event'));
+      assert.deepEqual(events,[['event','game_start',{game_id:'garden',mode:'daily'}],['event','game_clear',{game_id:'garden',mode:'daily'}],['event','daily_clear',{game_id:'garden'}]]);
+      assert(requests.every(url=>url===`https://www.googletagmanager.com/gtag/js?id=${measurementId}`));
+      await context.close();console.log('Generated analytics tag: all entries, intercepted request and event queue passed');return;
+    }
     await page.clock.install({time:new Date('2026-10-27T03:00:00Z')});
     for(const game of ['lights','garden']){
       await page.goto(gameUrl(origin,game));
@@ -38,7 +63,7 @@ async function solve(page,game,partial=false){
       assert.match(text,/#\d+ 2026-10-27 \d+手\r?\n進捗（🟩 = 1手）\r?\n(?:[🟩⬜]+\r?\n)+https:\/\/game\.kihamda\.net\/play-/);
       const count=Number(text.match(/(\d+)手/)[1]); const grid=text.split('\n').slice(2,-1).join(''); assert.equal([...grid].filter(cell=>cell==='🟩').length,Math.min(count,25));
       assert(text.endsWith(`play-${game}.html${game==='lights'?'?mode=daily&difficulty=normal&version=2&date=2026-10-27':'?difficulty=normal&version=2&date=2026-10-27'}`));
-      const recipient=await browser.newContext(),challenge=await recipient.newPage();
+      const recipient=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),challenge=await recipient.newPage();
       await challenge.clock.install({time:new Date('2026-10-28T03:00:00Z')});
       const shared=new URL(text.split('\n').at(-1)),local=new URL(gameUrl(origin,game));
       for(const [key,value] of shared.searchParams)local.searchParams.set(key,value);
@@ -47,6 +72,10 @@ async function solve(page,game,partial=false){
       const received=await challenge.evaluate(()=>({cells:[...document.querySelectorAll('#board button')].map(b=>[b.textContent,b.className,b.getAttribute('aria-label')]),clues:[...document.querySelectorAll('.garden-clue')].map(e=>e.textContent)}));
       assert.deepEqual(received,original,`${game}: shared challenge must reproduce the original board on the next day`);
       assert((await challenge.locator('#category').textContent()).includes('2026-10-27'));
+      await solve(challenge,game);await challenge.locator('#copy-result').click();await challenge.locator('#copy-feedback').waitFor({state:'visible'});
+      const reshared=await challenge.evaluate(()=>navigator.clipboard.readText());
+      assert.match(reshared,/#\d+ 2026-10-27 \d+手\r?\n進捗（🟩 = 1手）/);
+      assert.equal(reshared.split('\n').at(-1),shared.toString(),`${game}: resharing must retain the challenge URL`);
       await recipient.close();
       await page.reload();if(['garden','lights'].includes(game))await page.waitForFunction(()=>document.querySelectorAll('#board button').length&&!document.querySelector('#restart').disabled);assert(await page.locator('#copy-result').isVisible());
       await page.locator('#restart').click();if(['garden','lights'].includes(game))await page.waitForFunction(()=>!document.querySelector('#restart').disabled);assert(await page.locator('#copy-result').isHidden());assert(await page.locator('#copy-feedback').isHidden());
@@ -62,31 +91,41 @@ async function solve(page,game,partial=false){
       await p.goto(url.toString());
       await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
       const board=page=>page.locator('#board').evaluate(el=>({text:el.textContent,buttons:[...el.querySelectorAll('button')].map(b=>[b.textContent,b.className,b.getAttribute('aria-label')])}));
-      const original=await board(p),cells=p.locator('#board button');
+      const original=await board(p);
+      async function solveShared(p){
+      const cells=p.locator('#board button');
       if(game==='circuit'){
         const d=Math.floor(Date.UTC(2026,9,30)/86400000),fixtures=JSON.parse(fs.readFileSync('ops/circuit-fixtures.json','utf8')).normal;
         const presses=fixtures[(d+73*Math.floor(d/256))%256].presses;
         for(let i=0;i<presses.length;i++)for(let j=0;j<presses[i];j++){if((await p.locator('#status').textContent()).startsWith('クリア'))break;await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       }else if(game==='path'){
-        const steps=await p.evaluate(()=>{const puzzle=generateFivePath('easy',todayInTokyo()),size=puzzle.size;function solve(steps){const state=validPathSteps(puzzle,steps);if(!state)return null;const last=state.trail.at(-1);if(last===puzzle.goal)return steps;for(const next of [last-size,last+size,...(last%size?[last-1]:[]),...(last%size<size-1?[last+1]:[])]){if(next<0||next>=size*size)continue;const result=solve([...steps,[next]]);if(result)return result}return null}return solve([])});
+        const steps=await p.evaluate(()=>{const puzzle=generateFivePath('easy','2026-10-30'),size=puzzle.size;function solve(steps){const state=validPathSteps(puzzle,steps);if(!state)return null;const last=state.trail.at(-1);if(last===puzzle.goal)return steps;for(const next of [last-size,last+size,...(last%size?[last-1]:[]),...(last%size<size-1?[last+1]:[])]){if(next<0||next>=size*size)continue;const result=solve([...steps,[next]]);if(result)return result}return null}return solve([])});
         assert(steps);for(const [i] of steps){await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       }else if(game==='sum'){
-        const solution=await p.evaluate(()=>{const {values,target}=generateFiveSum('easy',todayInTokyo());for(let a=0;a<values.length;a++)for(let b=a+1;b<values.length;b++)for(let c=b+1;c<values.length;c++)if(values[a]+values[b]+values[c]===target)return [a,b,c]});
+        const solution=await p.evaluate(()=>{const {values,target}=generateFiveSum('easy','2026-10-30');for(let a=0;a<values.length;a++)for(let b=a+1;b<values.length;b++)for(let c=b+1;c<values.length;c++)if(values[a]+values[b]+values[c]===target)return [a,b,c]});
         assert(solution);for(const i of solution){await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       }else{
         const buttons=p.locator('#board>button:not(.sort-undo)'),moves=JSON.parse(fs.readFileSync('ops/sort-five-fixtures.json','utf8')).easy;
         for(const [a,b] of moves){await buttons.nth(a).click();await buttons.nth(b).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       }
+      }
+      await solveShared(p);
       await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
       await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});
       const shared=new URL((await p.evaluate(()=>navigator.clipboard.readText())).split('\n').at(-1));
       assert.equal(shared.searchParams.get('date'),'2026-10-30');
-      const recipient=await browser.newContext(),challenge=await recipient.newPage();
+      const recipient=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),challenge=await recipient.newPage();
       await challenge.clock.install({time:new Date('2026-10-31T03:00:00Z')});
       const local=new URL(gameUrl(origin,game));for(const [key,value] of shared.searchParams)local.searchParams.set(key,value);
       await challenge.goto(local.toString());await challenge.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
       assert.deepEqual(await board(challenge),original,`${game}: copied URL must reproduce the original board on the next day`);
       assert.equal(await challenge.locator('#category').textContent(),'チャレンジ 2026-10-30');
+      await solveShared(challenge);
+      await challenge.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
+      await challenge.locator('#copy-result').click();await challenge.locator('#copy-feedback').waitFor({state:'visible'});
+      const reshared=await challenge.evaluate(()=>navigator.clipboard.readText());
+      assert.match(reshared,/#\d+ 2026-10-30 \d+手\r?\n進捗（🟩 = 1手）/,`${game}: challenge result includes number and progress`);
+      assert.equal(reshared.split('\n').at(-1),shared.toString(),`${game}: resharing retains the challenge URL`);
       await recipient.close();await sender.close();
     }
     {
@@ -104,7 +143,26 @@ async function solve(page,game,partial=false){
       await legacy.close();
     }
     const denied=await browser.newContext();await denied.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>Promise.reject(new Error('denied'))}}));const p=await denied.newPage();
-    await p.goto(gameUrl(origin,'garden'));await solve(p,'garden');await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});assert.equal(await p.locator('#copy-feedback').textContent(),'コピーできなかったよ');await denied.close();
+    await p.goto(gameUrl(origin,'garden'));await solve(p,'garden');await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});assert.equal(await p.locator('#copy-feedback').textContent(),'コピーできなかったよ');
+    const manual=p.getByRole('textbox',{name:'下の文章を選んでコピーしてね'});assert(await manual.isVisible());assert((await manual.inputValue()).includes('https://game.kihamda.net/play-garden.html'));assert(await manual.evaluate(el=>document.activeElement===el&&el.selectionStart===0&&el.selectionEnd===el.value.length));
+    for(const width of [375,1280]){await p.setViewportSize({width,height:800});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));const rect=await manual.boundingBox();assert(rect&&rect.x>=0&&rect.x+rect.width<=width)}
+    await p.locator('#restart').click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled);assert(await manual.isHidden());await denied.close();
+    const shareDenied=await browser.newContext();
+    await shareDenied.addInitScript(()=>{Object.defineProperty(navigator,'share',{value:async()=>{throw new Error('share failed')}});Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('copy denied')}}})});
+    const fallback=await shareDenied.newPage();await fallback.goto(gameUrl(origin,'garden'));await solve(fallback,'garden');
+    await fallback.locator('#share-result').click();
+    const fallbackText=fallback.getByRole('textbox',{name:'下の文章を選んでコピーしてね'});await fallbackText.waitFor({state:'visible'});
+    assert((await fallbackText.inputValue()).includes('https://game.kihamda.net/play-garden.html'));
+    assert(await fallbackText.evaluate(el=>document.activeElement===el&&el.selectionStart===0&&el.selectionEnd===el.value.length));
+    await shareDenied.close();
+    const overlapping=await browser.newContext();
+    await overlapping.addInitScript(()=>{let calls=0;Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>++calls===1?new Promise((resolve,reject)=>{window.failFirstCopy=reject}):Promise.resolve()}})});
+    const overlapPage=await overlapping.newPage();await overlapPage.goto(gameUrl(origin,'garden'));await solve(overlapPage,'garden');
+    await overlapPage.locator('#copy-result').click();await overlapPage.locator('#copy-result').click();
+    await overlapPage.locator('#copy-feedback').waitFor({state:'visible'});await overlapPage.evaluate(()=>window.failFirstCopy(new Error('late failure')));
+    await overlapPage.waitForTimeout(50);assert.equal(await overlapPage.locator('#copy-feedback').textContent(),'結果をコピーしたよ');
+    assert.equal(await overlapPage.locator('#manual-copy').count(),0,'an older failure must not override a newer successful copy');
+    await overlapping.close();
     const slow=await browser.newContext();
     await slow.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>new Promise(resolve=>{window.finishCopy=resolve})}}));
     const pending=await slow.newPage();await pending.goto(gameUrl(origin,'garden'));await solve(pending,'garden');
@@ -164,6 +222,21 @@ async function solve(page,game,partial=false){
     const actions=await browser.newContext();
     await actions.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args);Math.random=()=>0.72;window.testTime=100;Object.defineProperty(performance,'now',{value:()=>window.testTime})});
     const actionPage=await actions.newPage();
+    await actionPage.goto(gameUrl(origin,'order'));
+    await actionPage.locator('.order-modes [data-difficulty="easy"]').click();
+    await actionPage.locator('.order-hint').click();
+    await actionPage.getByRole('button',{name:'2',exact:true}).click();
+    assert.deepEqual(await actionPage.evaluate(()=>window.events),[],'order hint and wrong first answer must not start the timer');
+    for(const n of [1,2,3,4])await actionPage.getByRole('button',{name:String(n),exact:true}).click();
+    await actionPage.waitForFunction(()=>window.events.some(event=>event[1]==='game_clear'));
+    assert.deepEqual(await actionPage.evaluate(()=>window.events),[['event','game_start',{game_id:'order',mode:'normal'}],['event','game_clear',{game_id:'order',mode:'normal'}]]);
+    await actionPage.goto(gameUrl(origin,'three'));
+    await actionPage.locator('.three-modes [data-mode="duo"]').click();
+    const duoCells=actionPage.locator('#board button');
+    await duoCells.nth(0).click();await duoCells.nth(0).click({force:true});
+    for(const i of [3,1,4,2])await duoCells.nth(i).click();
+    await actionPage.waitForFunction(()=>window.events.some(event=>event[1]==='game_clear'));
+    assert.deepEqual(await actionPage.evaluate(()=>window.events),[['event','game_start',{game_id:'three',mode:'normal'}],['event','game_clear',{game_id:'three',mode:'normal'}]],'duo records one start and clear despite an occupied-cell click');
     await actionPage.goto(gameUrl(origin,'recall'));
     await actionPage.locator('.recall-modes [data-difficulty="easy"]').click();
     const lastRecallName=(await actionPage.locator('#status').textContent()).split('：')[1].split('・').at(-1);
@@ -274,7 +347,7 @@ async function solve(page,game,partial=false){
       for(let i=0;i<3;i++)await other.locator('.code-choice').nth(i).click();await other.locator('.code-submit').click();
       await p.locator('.code-submit').click();
       assert.deepEqual(await p.evaluate(()=>window.events),[],'conflicting code answer does not start');
-      await p.reload();for(let i=0;i<3;i++)await p.locator('.code-choice').nth(i).click();await p.locator('.code-submit').click();
+      await p.reload();if(await p.locator('.code-choice').first().isHidden())await p.locator('#restart').click();for(let i=0;i<3;i++)await p.locator('.code-choice').nth(i).click();await p.locator('.code-submit').click();
       assert.deepEqual(await p.evaluate(()=>window.events.filter(event=>event[1]==='game_start')),[['event','game_start',{game_id:'code',mode:'normal'}]],'saved code answer starts');
       await session.close();
     }
@@ -354,6 +427,54 @@ async function solve(page,game,partial=false){
       assert.deepEqual(await p.evaluate(()=>window.events.filter(event=>event[1]==='game_start')),[['event','game_start',{game_id:'slide',mode:'normal'}]],'an accepted tile move starts once');
       await session.close();
     }
+    // Circuit starts only after the board change is accepted by its storage transaction.
+    for (const variant of ['daily','legacy','challenge']) {
+      const session=await browser.newContext();
+      await session.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args)});
+      const p=await session.newPage(),other=await session.newPage();
+      for(const page of [p,other])await page.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      const url=new URL(gameUrl(origin,'circuit'));
+      if(variant==='legacy'){url.searchParams.set('difficulty','legacy');url.searchParams.set('version','1')}
+      if(variant==='challenge'){url.searchParams.set('difficulty','normal');url.searchParams.set('version','3');url.searchParams.set('date','2026-10-29')}
+      await p.goto(url.toString());await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      if(variant!=='challenge'){
+        await other.goto(url.toString());await other.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+        await other.locator('#board button').first().click();await other.waitForFunction(()=>!document.querySelector('#restart').disabled);
+        await p.locator('#board button').first().click();
+        await p.waitForFunction(()=>/記録が変わった|別のタブ/.test(document.querySelector('#status').textContent+' '+document.querySelector('#record').textContent));
+        assert.deepEqual(await p.evaluate(()=>window.events),[],`${variant}: rejected move must not start a game`);
+        await p.reload();await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      }
+      await p.locator('#board button[aria-disabled="false"]').first().click();
+      await p.waitForFunction(()=>window.events.some(event=>event[1]==='game_start'));
+      assert.deepEqual(await p.evaluate(()=>window.events),[['event','game_start',{game_id:'circuit',mode:variant==='challenge'?'challenge':'daily'}]],`${variant}: accepted move starts once`);
+      await session.close();
+    }
+    // Garden and lights must not count rejected saves as played rounds.
+    for(const game of ['garden','lights'])for(const variant of ['daily','legacy','challenge',...(game==='lights'?['normal']:[])]){
+      const session=await browser.newContext();
+      await session.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args)});
+      const p=await session.newPage(),other=await session.newPage();
+      for(const page of [p,other])await page.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      const url=new URL(gameUrl(origin,game));
+      if(variant==='normal')url.searchParams.delete('mode');
+      if(variant==='legacy'){url.searchParams.set('difficulty','legacy');url.searchParams.set('version','1')}
+      if(variant==='challenge'){url.searchParams.set('difficulty','normal');url.searchParams.set('version','2');url.searchParams.set('date','2026-10-29')}
+      const ready=async page=>page.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      await p.goto(url.toString());await ready(p);
+      if(variant==='daily'||variant==='legacy'){
+        await other.goto(url.toString());await ready(other);
+        await other.locator('#board button').first().click();await ready(other);
+        await p.locator('#board button').first().click();
+        await p.waitForFunction(()=>/記録が変わった|別のタブ/.test(document.querySelector('#status').textContent+' '+document.querySelector('#record').textContent));
+        assert.deepEqual(await p.evaluate(()=>window.events),[],`${game} ${variant}: rejected move must not start`);
+        await p.reload();await ready(p);
+      }
+      await p.locator('#board button').first().click();
+      await p.waitForFunction(()=>window.events.some(event=>event[1]==='game_start'));
+      assert.deepEqual(await p.evaluate(()=>window.events),[['event','game_start',{game_id:game,mode:variant==='challenge'?'challenge':variant==='normal'?'normal':'daily'}]],`${game} ${variant}: accepted move starts once`);
+      await session.close();
+    }
     const bottle=await browser.newContext();
     await bottle.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args)});
     await bottle.route(/\/game(?:-no-shift)?\.js(?:\?.*)?$/,async route=>{
@@ -367,11 +488,35 @@ async function solve(page,game,partial=false){
     await bottlePage.locator('#board > button[aria-label$="空"]').first().click();
     assert.deepEqual(await bottlePage.evaluate(()=>window.events),[],'selecting an empty bottle must not start a game');
     await bottlePage.locator('#board > button[aria-label*="下から"]').first().click();
+    assert.deepEqual(await bottlePage.evaluate(()=>window.events),[],'selecting a source bottle must not start a game');
+    await bottlePage.locator('#board > button[aria-label$="空"]').first().click();
     assert.deepEqual(await bottlePage.evaluate(()=>window.events),[['event','game_start',{game_id:'sort',mode:'normal'}]]);
+    const stale=await bottle.newPage(),otherBottle=await bottle.newPage(),dailySort=new URL(gameUrl(origin,'sort'));
+    dailySort.searchParams.set('mode','daily');
+    for(const p of [stale,otherBottle]){await p.goto(dailySort.toString());await p.waitForFunction(()=>document.querySelectorAll('#board > button').length===5&&!document.querySelector('#restart').disabled)}
+    await stale.locator('#board > button').nth(0).click();
+    await otherBottle.locator('#board > button').nth(0).click();await otherBottle.locator('#board > button').nth(3).click();
+    await otherBottle.waitForFunction(()=>!document.querySelector('#restart').disabled);
+    await stale.locator('#board > button').nth(3).click();
+    await stale.waitForFunction(()=>/記録/.test(document.querySelector('#status').textContent));
+    assert.deepEqual(await stale.evaluate(()=>window.events),[],'a conflicting bottle move must not start a game');
     await bottle.close();
     const unconfigured=await browser.newContext(),external=[];unconfigured.on('request',req=>{if(!req.url().startsWith(origin+'/'))external.push(req.url())});
-    const plain=await unconfigured.newPage();await plain.goto(gameUrl(origin,'garden'));await solve(plain,'garden');await plain.locator('#copy-result').click();
-    assert.deepEqual(external,[]);assert.equal(await plain.evaluate(()=>typeof window.gtag),'undefined');await unconfigured.close();
+    const plain=await unconfigured.newPage();
+    for(const game of ['three','number','dodge','timing','series','shift','sort','path','sum','mirror','swap','balance','code','recall','memory','slide','circuit','garden','lights','order']){
+      await plain.goto(gameUrl(origin,game),{waitUntil:'networkidle'});
+      assert.equal(await plain.evaluate(()=>typeof window.gtag),'undefined',`${game}: analytics must be absent without an ID`);
+    }
+    await plain.goto(gameUrl(origin,'garden'));await solve(plain,'garden');await plain.locator('#copy-result').click();
+    assert.deepEqual(external,[],'unconfigured game pages must not request external resources');await unconfigured.close();
+    if(process.env.SITE_DIR==='preview'){
+      const python=process.platform==='win32'?'python':'python3';
+      const cleanEnv={...process.env};delete cleanEnv.GA4_MEASUREMENT_ID;
+      try{
+        execFileSync(python,['ops/build_preview.py'],{stdio:'inherit',env:{...cleanEnv,GA4_MEASUREMENT_ID:'G-'+'1'.repeat(10)}});
+        execFileSync(process.execPath,[__filename],{stdio:'inherit',env:{...cleanEnv,CHECK_GENERATED_ANALYTICS:'1'}});
+      }finally{execFileSync(python,['ops/build_preview.py'],{stdio:'inherit',env:cleanEnv})}
+    }
     console.log('Daily result copy: hidden before completion, clipboard, reload, restart, denied permission passed');
   } finally {await browser.close();server.close()}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1});
