@@ -193,6 +193,37 @@ def json_ld(data):
     return '<script type="application/ld+json">' + json.dumps(data, ensure_ascii=False).replace('<', '\\u003c') + '</script>'
 
 
+ISOLATED_GAMES = ('three', 'number', 'mirror', 'series', 'shift')
+
+
+def fixed_game_script(site, selected=None):
+    """Keep only the isolated model selected by a fixed game page."""
+    source = (site / 'game.js').read_text(encoding='utf-8')
+    if selected is not None and selected not in ISOLATED_GAMES:
+        raise ValueError('Unknown isolated game')
+    for game in ISOLATED_GAMES:
+        if game == selected:
+            continue
+        start = f'const {game}Five=(()=>{{'
+        end = f'let {game}Difficulty='
+        if source.count(start) != 1 or source.count(end) != 1:
+            raise ValueError(f'Cannot isolate {game} game logic')
+        before, rest = source.split(start, 1)
+        _, after = rest.split(end, 1)
+        source = before + f'const {game}Five=null;\n' + end + after
+    # These games have no daily recommendation or daily puzzle recovery path.
+    # Keep their bindings for shared function definitions, but omit the data.
+    if selected is not None:
+        for name in ('gardenLevels', 'sumLevels', 'pathLevels'):
+            marker = f'{name}='
+            if source.count(marker) != 1:
+                raise ValueError(f'Cannot isolate {name} data')
+            start = source.index(marker) + len(marker)
+            _, length = json.JSONDecoder().raw_decode(source[start:])
+            source = source[:start] + 'null' + source[start + length:]
+    return source.encode('utf-8')
+
+
 def fixed_pages(site, release, measurement_id=''):
     if not re.fullmatch(r'[a-f0-9]{40}', release):
         raise ValueError('Invalid release identifier')
@@ -222,6 +253,10 @@ def fixed_pages(site, release, measurement_id=''):
                             f'<p id="instructions">{instructions}</p><noscript><p>このゲームはJavaScriptを使います。</p></noscript>')
         for name in ('style.css', 'catalog.js', 'swap-five.js', 'game.js'):
             page = page.replace(f'"{name}"', f'"/kg-releases/{release}/{name}"')
+        script = f'game-{game}.js' if game in ISOLATED_GAMES else 'game-no-shift.js'
+        page = page.replace(f'/kg-releases/{release}/game.js', f'/kg-releases/{release}/{script}')
+        if game != 'swap':
+            page = page.replace(f'<script src="/kg-releases/{release}/swap-five.js" defer></script>', '')
         page = page.replace('href="about.html"', 'href="/site-info.html"')
         tags = f'<meta name="description" content="{html.escape(description, quote=True)}"><link rel="canonical" href="{url}">'
         for key, value in [('og:type', 'website'), ('og:title', page_title), ('og:description', description), ('og:image', image), ('og:image:width', '1200'), ('og:image:height', '630'), ('og:image:alt', f"{metadata['title']}のゲーム紹介画像"), ('og:url', url)]:

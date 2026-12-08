@@ -51,7 +51,7 @@
   .grid-mode .play-heading p{font-size:.8rem;margin:3px 0}
   .grid-mode .play-heading .eyebrow{font-size:.65rem;letter-spacing:0}
   .grid-mode .play-heading .button{padding:9px 14px}
-  .grid-mode .status,.grid-mode .record,.grid-mode .copy-result,.grid-mode #copy-feedback{grid-column:1}
+  .grid-mode .status,.grid-mode .record,.grid-mode .copy-result,.grid-mode #copy-feedback,.grid-mode #manual-copy{grid-column:1}
   .grid-mode .status{margin:8px 0}
   .grid-mode .board{grid-column:2;grid-row:1 / span 5;width:100%}
   .grid-mode .board button{min-height:0}
@@ -300,3 +300,4 @@ header>a,footer a{display:inline-flex;align-items:center;justify-content:center;
 .daily-summary{margin:0 0 4px;font-weight:800}.daily-note{margin:0 0 10px;font-size:.8rem}.daily-link{flex-wrap:wrap;gap:4px}.daily-badge{padding:2px 7px;border-radius:999px;background:#fff;color:#29243e;font-size:.72rem;white-space:nowrap}
 
 .share-action{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;margin-left:8px} .share-action[hidden],#copy-result[hidden] ~ .share-action{display:none}
+#manual-copy{width:100%;max-width:40rem;margin:0 0 16px}#manual-copy textarea{display:block;box-sizing:border-box;width:100%;padding:10px;border:2px solid #29243e;border-radius:8px;font:inherit;resize:vertical}#copy-result[hidden] ~ #manual-copy{display:none}

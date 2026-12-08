@@ -132,10 +132,10 @@ const server = http.createServer((req, res) => {
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await p.close();
     }
     // Complete the other four daily games through their real controls.
-    for (const width of [375,1280]) for (const [game,next,index] of [['swap','balance',0],['balance','circuit',1],['circuit','lights',2],['lights','garden',3]]) {
+    for (const width of [375,1280]) for (const [game,next,index,legacy] of [['swap','balance',0],['balance','circuit',1],['circuit','lights',2,true],['circuit','lights',2,false],['lights','garden',3]]) {
       const p=await browser.newPage({viewport:{width,height:800}});
       await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
-      const query=game==='circuit'?'?difficulty=legacy&version=1':game==='lights'?'?mode=daily': '?mode=daily';
+      const query=legacy?'?difficulty=legacy&version=1':'?mode=daily';
       await p.goto(`${origin}/game.html?game=${game}&${query.slice(1)}`);
       await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
       if(game==='swap') {
@@ -145,14 +145,16 @@ const server = http.createServer((req, res) => {
         const order=await p.evaluate(()=>generateDailyBalance('2026-10-30'));
         await p.locator('.balance-mode').nth(1).click();for(const i of order)await p.locator('.balance-choice').nth(i).click();await p.locator('.balance-submit').click();
       } else if(game==='circuit') {
-        const turns=await p.evaluate(()=>generateCircuitPuzzle(2026,10,30).turns),cells=p.locator('#board button');
-        for(let i=0;i<turns.length;i++)for(let j=0;j<(4-turns[i])%4;j++){if((await p.locator('#status').textContent()).startsWith('クリア'))break;await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+        const d=Math.floor(Date.UTC(2026,9,30)/86400000),fixtures=JSON.parse(fs.readFileSync('ops/circuit-fixtures.json','utf8')).normal;
+        const presses=legacy?(await p.evaluate(()=>generateCircuitPuzzle(2026,10,30).turns)).map(n=>(4-n)%4):fixtures[(d+73*Math.floor(d/256))%256].presses,cells=p.locator('#board button');
+        for(let i=0;i<presses.length;i++)for(let j=0;j<presses[i];j++){if((await p.locator('#status').textContent()).startsWith('クリア'))break;await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       } else {
         const fixtures=JSON.parse(fs.readFileSync('ops/lights-fixtures.json','utf8')).normal,d=Math.floor(Date.UTC(2026,9,30)/86400000),solution=fixtures[(d+7*Math.floor(d/fixtures.length))%fixtures.length].solution;
         for(const i of solution){await p.locator('#board button').nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       }
       await p.waitForFunction(()=>/^(クリア！|正解！)/.test(document.querySelector('#status').textContent));
       await p.waitForFunction(game=>localStorage.getItem(`kihamda-daily-clear-v1-${game}-2026-10-30`)==='1',game);
+      if(game==='circuit'&&!legacy){await p.reload();await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));}
       await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
       assert.equal(await p.locator('.next-daily a').getAttribute('href'),`game.html?game=${next}${['balance','lights'].includes(next)?'&mode=daily':''}`);
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

@@ -5,7 +5,7 @@ import struct
 from pathlib import Path
 import tempfile
 import unittest
-from fixed_pages import analytics_page, fixed_home, fixed_pages, social_images
+from fixed_pages import analytics_page, fixed_home, fixed_pages, fixed_game_script, ISOLATED_GAMES, social_images
 
 
 class Parser(HTMLParser):
@@ -25,6 +25,26 @@ class Parser(HTMLParser):
 
 
 class FixedPageTest(unittest.TestCase):
+    def test_fixed_pages_select_only_their_isolated_model(self):
+        site = Path(__file__).resolve().parents[1] / 'site'
+        pages = fixed_pages(site, 'a' * 40)
+        for name, page in pages.items():
+            game = name[5:-5]
+            script = f'game-{game}.js' if game in ISOLATED_GAMES else 'game-no-shift.js'
+            self.assertIn(f'/{script}'.encode(), page)
+            if name == 'play-swap.html':
+                self.assertIn(b'/swap-five.js', page)
+            else:
+                self.assertNotIn(b'/swap-five.js', page)
+        for selected in (None, *ISOLATED_GAMES):
+            script = fixed_game_script(site, selected)
+            for game in ISOLATED_GAMES:
+                marker = f'const {game}Five='.encode()
+                self.assertIn(marker + (b'(()=>{' if game == selected else b'null;'), script)
+            for name in ('gardenLevels', 'sumLevels', 'pathLevels'):
+                self.assertIn(f'{name}='.encode() + (b'null' if selected else b'{'), script)
+            self.assertLess(len(script), (site / 'game.js').stat().st_size - 20000)
+
     def test_analytics_is_opt_in_and_validated_on_all_game_entries(self):
         site = Path(__file__).resolve().parents[1] / 'site'
         release = 'a' * 40

@@ -3,7 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import shutil
-from fixed_pages import analytics_page, fixed_home, fixed_info, fixed_pages, social_images
+from fixed_pages import analytics_page, fixed_home, fixed_info, fixed_pages, fixed_game_script, ISOLATED_GAMES, social_images
 
 site = Path('site')
 parser = argparse.ArgumentParser(description=__doc__)
@@ -15,6 +15,9 @@ assets = preview / 'kg-releases' / release
 assets.mkdir(parents=True, exist_ok=True)
 for name in ('style.css', 'catalog.js', 'swap-five.js', 'game.js', 'garden-levels.json', 'sum-levels.json', 'path-levels.json', 'sort-levels.json', 'about.html'):
     shutil.copyfile(site / name, assets / name)
+(assets / 'game-no-shift.js').write_bytes(fixed_game_script(site))
+for game in ISOLATED_GAMES:
+    (assets / f'game-{game}.js').write_bytes(fixed_game_script(site, game))
 measurement_id = os.environ.get('GA4_MEASUREMENT_ID', '')
 (assets / 'game.html').write_text(analytics_page((site / 'game.html').read_text(encoding='utf-8'), measurement_id), encoding='utf-8')
 pages = fixed_pages(site, release, measurement_id)
