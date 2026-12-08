@@ -194,12 +194,15 @@ def json_ld(data):
 
 
 ISOLATED_GAMES = ('three', 'number', 'mirror', 'series', 'shift')
+NON_DAILY_GAMES = ('code', 'recall', 'timing', 'memory', 'order', 'dodge', 'slide')
+DAILY_DATA_GAMES = ('garden', 'sum', 'path')
+OTHER_DAILY_GAMES = ('swap', 'balance', 'circuit', 'lights', 'sort')
 
 
 def fixed_game_script(site, selected=None):
     """Keep only the isolated model selected by a fixed game page."""
     source = (site / 'game.js').read_text(encoding='utf-8')
-    if selected is not None and selected not in ISOLATED_GAMES:
+    if selected is not None and selected not in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, 'non-daily', 'daily'):
         raise ValueError('Unknown isolated game')
     for game in ISOLATED_GAMES:
         if game == selected:
@@ -211,15 +214,24 @@ def fixed_game_script(site, selected=None):
         before, rest = source.split(start, 1)
         _, after = rest.split(end, 1)
         source = before + f'const {game}Five=null;\n' + end + after
-    # These games have no daily recommendation or daily puzzle recovery path.
-    # Keep their bindings for shared function definitions, but omit the data.
+    # The selected game retains its own data; recommendation loads missing data
+    # from the same immutable release only after a daily clear.
     if selected is not None:
+        for declaration in ('const gardenLevels=', 'const sumLabels=', 'const pathLabels='):
+            if source.count(declaration) != 1:
+                raise ValueError(f'Cannot make {declaration} mutable')
+            source = source.replace(declaration, 'let ' + declaration[6:], 1)
         for name in ('gardenLevels', 'sumLevels', 'pathLevels'):
+            if name == f'{selected}Levels':
+                continue
             marker = f'{name}='
             if source.count(marker) != 1:
                 raise ValueError(f'Cannot isolate {name} data')
             start = source.index(marker) + len(marker)
-            _, length = json.JSONDecoder().raw_decode(source[start:])
+            data, length = json.JSONDecoder().raw_decode(source[start:])
+            data_file = site / f'{name.removesuffix("Levels")}-levels.json'
+            if data != json.loads(data_file.read_text(encoding='utf-8')):
+                raise ValueError(f'{data_file.name} does not match {name}')
             source = source[:start] + 'null' + source[start + length:]
     return source.encode('utf-8')
 
@@ -253,7 +265,9 @@ def fixed_pages(site, release, measurement_id=''):
                             f'<p id="instructions">{instructions}</p><noscript><p>このゲームはJavaScriptを使います。</p></noscript>')
         for name in ('style.css', 'catalog.js', 'swap-five.js', 'game.js'):
             page = page.replace(f'"{name}"', f'"/kg-releases/{release}/{name}"')
-        script = f'game-{game}.js' if game in ISOLATED_GAMES else 'game-no-shift.js'
+        script = (f'game-{game}.js' if game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES) else
+                  'game-non-daily.js' if game in NON_DAILY_GAMES else
+                  'game-daily.js' if game in OTHER_DAILY_GAMES else 'game-no-shift.js')
         page = page.replace(f'/kg-releases/{release}/game.js', f'/kg-releases/{release}/{script}')
         if game != 'swap':
             page = page.replace(f'<script src="/kg-releases/{release}/swap-five.js" defer></script>', '')

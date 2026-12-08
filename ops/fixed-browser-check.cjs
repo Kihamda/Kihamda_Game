@@ -15,6 +15,39 @@ const server = http.createServer((req, res) => {
   const browser = await chromium.launch({headless:true, ...(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {})});
   try {
     const origin = `http://127.0.0.1:${server.address().port}`;
+    // Home progress stays stable during refresh and remains usable by keyboard.
+    for (const width of [375,1280]) {
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.goto(`${origin}/index.html`);
+      await p.evaluate(()=>localStorage.setItem(`kihamda-daily-clear-v1-swap-${new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}`,'1'));
+      await p.reload();
+      await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      const link=p.getByRole('link',{name:/たし算スワップ.*クリア済み/});
+      assert.equal(await link.count(),1);
+      await p.locator('.cta').focus(); await p.keyboard.press('Tab');
+      assert(await link.evaluate(el=>el===document.activeElement));
+      await p.evaluate(()=>{window.badgeBefore=document.querySelector('.daily-badge');window.progressMutations=0;new MutationObserver(records=>window.progressMutations+=records.length).observe(document.querySelector('.daily-summary'),{childList:true,subtree:true,characterData:true});window.dispatchEvent(new Event('storage'));});
+      await p.waitForTimeout(300);
+      assert(await p.evaluate(()=>window.badgeBefore===document.querySelector('.daily-badge')&&window.progressMutations===0));
+      assert(await link.evaluate(el=>el===document.activeElement));
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.keyboard.press('Enter'); await p.waitForURL(/play-swap\.html/);
+      await p.close();
+    }
+    // Read existing IndexedDB records even when the database-listing API is unavailable.
+    {
+      const p=await browser.newPage();
+      await p.addInitScript(()=>{window.listDatabases=indexedDB.databases.bind(indexedDB);Object.defineProperty(indexedDB,'databases',{value:undefined});});
+      await p.goto(`${origin}/index.html`);
+      await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 0 / 8 クリア'));
+      assert.equal(await p.evaluate(async()=> (await window.listDatabases()).some(db=>db.name==='kihamda-games-daily')),false);
+      const record={date:await p.evaluate(()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())),cells:Array(16).fill(false),moves:1};
+      await p.evaluate(async record=>{const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily',1);r.onupgradeneeded=()=>r.result.createObjectStore('games');r.onsuccess=()=>resolve(r.result)});await new Promise(resolve=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').put([record],'lights');tx.oncomplete=resolve});db.close()},record);
+      await p.reload();await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      assert.deepEqual(await p.evaluate(async()=>{const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily');r.onsuccess=()=>resolve(r.result)});const value=await new Promise(resolve=>{const r=db.transaction('games').objectStore('games').get('lights');r.onsuccess=()=>resolve(r.result)});db.close();return value}),[record]);
+      assert.equal(await p.evaluate(()=>localStorage.length),0);
+      await p.close();
+    }
     const metadataPage = await browser.newPage();
     for (const route of ['index.html', ...fs.readdirSync(root).filter(name => /^play-[a-z]+\.html$/.test(name))]) {
       await metadataPage.goto(`${origin}/${route}`);
@@ -56,14 +89,24 @@ const server = http.createServer((req, res) => {
     // Complete a daily puzzle through the board and verify the resulting navigation and home count.
     for (const width of [375,1280]) {
       const p=await browser.newPage({viewport:{width,height:800}});
+      const levelRequests=[];
+      p.on('request',request=>{if (/\/(garden|sum|path)-levels\.json$/.test(new URL(request.url()).pathname)) levelRequests.push(new URL(request.url()).pathname);});
       await p.goto(`${origin}/play-sum.html?difficulty=easy`);
       await p.waitForFunction(()=>document.querySelectorAll('#board button').length===6&&!document.querySelector('#restart').disabled);
+      assert.deepEqual(levelRequests,[]);
       const selection=await p.evaluate(()=>{const {values,target}=generateFiveSum('easy',todayInTokyo());for(let a=0;a<values.length;a++)for(let b=a+1;b<values.length;b++)for(let c=b+1;c<values.length;c++)if(values[a]+values[b]+values[c]===target)return [a,b,c];return null});
       assert(selection);
-      for(const index of selection){await p.locator('#board button').nth(index).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      await p.locator('#board button').nth(selection[0]).click();
+      await p.waitForFunction(()=>!document.querySelector('#restart').disabled);
+      await p.reload();
+      await p.waitForFunction(()=>document.querySelectorAll('#board button').length===6&&!document.querySelector('#restart').disabled);
+      assert.equal(await p.locator('#board button').nth(selection[0]).getAttribute('aria-pressed'),'true');
+      assert.deepEqual(levelRequests,[]);
+      for(const index of selection.slice(1)){await p.locator('#board button').nth(index).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
       await p.waitForFunction(()=>localStorage.getItem(`kihamda-daily-clear-v1-sum-${todayInTokyo()}`)==='1');
       await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
+      assert.deepEqual(levelRequests.map(name=>name.split('/').pop()).sort(),['garden-levels.json','path-levels.json']);
       assert.equal(await p.locator('.next-daily a').getAttribute('href'),'play-path.html');
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       assert((await p.locator('.next-games p').textContent()).includes('明日'));
@@ -175,6 +218,62 @@ const server = http.createServer((req, res) => {
       await p.goto(`${origin}/index.html`);await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
       assert.equal(await p.locator('.daily-link').nth(index).locator('.daily-badge').count(),1);
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await p.close();
+    }
+    // Legacy swap progress remains eligible unless today's board is solved.
+    {
+      const p=await browser.newPage();
+      await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      await p.goto(`${origin}/play-sort.html?mode=daily`);
+      await p.waitForFunction(()=>typeof findUntouchedDaily==='function');
+      const result=await p.evaluate(async()=>{
+        localStorage.clear();
+        const date=todayInTokyo(), puzzle=generateDailySwap(date), key='kihamda-daily-swap';
+        const active={date,values:puzzle.values,moves:0}, solved={date,values:puzzle.goal,moves:3};
+        const check=async value=>{const raw=JSON.stringify(value);localStorage.setItem(key,raw);return [await findUntouchedDaily(),localStorage.getItem(key)===raw]};
+        const past=await check({...active,date:'2000-01-01'}), unfinished=await check(active), cleared=await check(solved), invalid=await check({...active,values:Array(9).fill(1)});
+        localStorage.setItem(key,JSON.stringify(active));localStorage.setItem(`${key}-previous`,JSON.stringify(active));
+        const duplicate=await findUntouchedDaily();localStorage.clear();
+        const db=await openDailyDatabase();
+        const write=value=>new Promise((resolve,reject)=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').put(value,'swap');tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});
+        await write([active]);const idbUnfinished=await findUntouchedDaily();
+        await write([solved]);const idbCleared=await findUntouchedDaily();
+        Object.defineProperty(indexedDB,'databases',{value:undefined,configurable:true});
+        const fallbackCleared=await findUntouchedDaily();
+        await write([active]);const fallbackUnfinished=await findUntouchedDaily();
+        delete indexedDB.databases;await write([solved]);
+        const stored=await new Promise((resolve,reject)=>{const tx=db.transaction('games','readonly'),get=tx.objectStore('games').get('swap');tx.oncomplete=()=>resolve(get.result);tx.onabort=()=>reject(tx.error)});
+        db.close();return {past,unfinished,cleared,invalid,duplicate,idbUnfinished,idbCleared,fallbackCleared,fallbackUnfinished,stored,solved};
+      });
+      for(const name of ['past','unfinished'])assert.equal(result[name][0],'swap',name);
+      for(const name of ['cleared','invalid'])assert.notEqual(result[name][0],'swap',name);
+      for(const name of ['past','unfinished','cleared','invalid'])assert(result[name][1],name);
+      assert.notEqual(result.duplicate,'swap');
+      assert.equal(result.idbUnfinished,'swap');assert.notEqual(result.idbCleared,'swap');
+      assert.equal(result.fallbackUnfinished,'swap');assert.notEqual(result.fallbackCleared,'swap');
+      assert.deepEqual(result.stored,[result.solved]);await p.close();
+    }
+    // Legacy balance records in IndexedDB remain untouched while recommendations are checked.
+    {
+      const p=await browser.newPage();
+      await p.goto(`${origin}/play-swap.html?mode=daily`);
+      const result=await p.evaluate(async()=>{
+        localStorage.clear();
+        const db=await openDailyDatabase(), date=todayInTokyo(), order=generateDailyBalance(date);
+        const active={date,pairs:[[0,1]],answer:[0],count:1,finished:false};
+        const wrong={...active,answer:[...order].reverse(),finished:true}, solved={...active,answer:order,finished:true};
+        const check=async records=>{
+          await new Promise((resolve,reject)=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').put(records,'balance');tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});
+          const next=await findUntouchedDaily();
+          const saved=await new Promise((resolve,reject)=>{const tx=db.transaction('games','readonly'),get=tx.objectStore('games').get('balance');tx.oncomplete=()=>resolve(get.result);tx.onabort=()=>reject(tx.error)});
+          return {next,preserved:JSON.stringify(saved)===JSON.stringify(records)};
+        };
+        const results={past:await check([{...active,date:'2000-01-01'}]),active:await check([active]),wrong:await check([wrong]),solved:await check([solved]),invalid:await check([{...active,pairs:[[0,0]]}]),duplicate:await check([active,active])};
+        db.close();return results;
+      });
+      for(const name of ['past','active','wrong'])assert.equal(result[name].next,'balance',name);
+      for(const name of ['solved','invalid','duplicate'])assert.notEqual(result[name].next,'balance',name);
+      for(const value of Object.values(result))assert(value.preserved);
+      await p.close();
     }
     // Versioned swap records use the same replay validator as the game.
     {

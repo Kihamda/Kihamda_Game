@@ -1963,11 +1963,11 @@ function offerCopy(text) {
   shareX.href=`https://twitter.com/intent/tweet?${new URLSearchParams({text})}`;
   let copyAttempt = 0;
   const copyHandler = async () => {
-    const generation = runGeneration, attempt = ++copyAttempt;
+    const generation = runGeneration, attempt = ++copyAttempt, startedDate = todayInTokyo();
     let message;
     try { await navigator.clipboard.writeText(text); message = '結果をコピーしたよ'; }
     catch (_) { message = 'コピーできなかったよ'; }
-    if (attempt !== copyAttempt || generation !== runGeneration || copyResult.onclick !== copyHandler || copyResult.hidden || (['path','sum'].includes(id) && activeDailyDate!==null && activeDailyDate!==todayInTokyo())) return;
+    if (attempt !== copyAttempt || generation !== runGeneration || copyResult.onclick !== copyHandler || copyResult.hidden || (['path','sum'].includes(id) && activeDailyDate!==null && startedDate!==todayInTokyo())) return;
     copyFeedback.textContent = message;
     copyFeedback.hidden = false;
     document.querySelector('#manual-copy')?.remove();
@@ -1980,9 +1980,9 @@ function offerCopy(text) {
   };
   copyResult.onclick = copyHandler;
   shareResult.onclick=async()=>{
-    const generation=runGeneration;
+    const generation=runGeneration, attempt=++copyAttempt, startedDate=todayInTokyo();
     try { await navigator.share({text}); }
-    catch (error) { if(error.name!=='AbortError' && generation===runGeneration && copyResult.onclick===copyHandler && !copyResult.hidden) await copyHandler(); }
+    catch (error) { if(error.name!=='AbortError' && generation===runGeneration && attempt===copyAttempt && copyResult.onclick===copyHandler && !copyResult.hidden && (!['path','sum'].includes(id) || activeDailyDate===null || startedDate===todayInTokyo())) await copyHandler(); }
   };
 }
 // Keep the newest day and one earlier day without letting an old tab replace newer progress.
@@ -2479,7 +2479,7 @@ const games = {
     for(let row=0;row<size;row++){for(let col=0;col<size;col++){const cell=document.createElement('span');cell.className='shift-cell';cell.setAttribute('role','img');cell.style.gridColumn=String(col+1);cell.style.gridRow=String(row+1);board.append(cell);cells.push(cell)}const control=button('→',()=>move('row',row));control.className='shift-control';control.style.gridColumn=String(size+1);control.style.gridRow=String(row+1);control.setAttribute('aria-label',`${row+1}行を右へ動かす`);controls.push({button:control,axis:'row',index:row})}
     for(let col=0;col<size;col++){const control=button('↓',()=>move('column',col));control.className='shift-control';control.style.gridColumn=String(col+1);control.style.gridRow=String(size+1);control.setAttribute('aria-label',`${col+1}列を下へ動かす`);controls.push({button:control,axis:'column',index:col})}
     const undo=button('戻す',()=>{if(update(session.back()))announcement.textContent='一手戻したよ';render()});undo.className='shift-undo';undo.style.gridColumn=String(size+1);undo.style.gridRow=String(size+1);undo.setAttribute('aria-label','一手戻す');
-    function render(){const progress=state.state,count=progress.moves.length,last=progress.moves.at(-1)?.axis,cap=state.puzzle.cap;cells.forEach((cell,i)=>{cell.textContent=progress.board[i];cell.setAttribute('aria-label',`${Math.floor(i/size)+1}行${i%size+1}列 ${progress.board[i]}`)});for(const x of controls){const unavailable=conflicted||progress.finished||level==='hard'&&x.index===1;x.button.disabled=unavailable;x.button.setAttribute('aria-disabled',String(unavailable))}undo.disabled=conflicted||!count;undo.setAttribute('aria-disabled',String(undo.disabled));const direction=level==='kiwami'?(last?`次は${last==='row'?'列':'行'}`:'行か列を選ぼう'):level==='oni'?(progress.phase?'次は1から9':'まず上の段に7・8・9'):'';status.textContent=progress.finished?`クリア！ ${count}回で並べたよ`:cap===null?`${count}回 ${direction}`:`あと${cap-count}回 ${direction}`;if(progress.finished)offerCopy(`たてよこシフト ${labels[level]} ${count}回でクリア\nhttps://game.kihamda.net/play-shift.html`)}
+    function render(){const progress=state.state,count=progress.moves.length,last=progress.moves.at(-1)?.axis,cap=state.puzzle.cap;cells.forEach((cell,i)=>{cell.textContent=progress.board[i];cell.setAttribute('aria-label',`${Math.floor(i/size)+1}行${i%size+1}列 ${progress.board[i]}`)});for(const x of controls){const unavailable=conflicted||progress.finished||level==='hard'&&x.index===1;x.button.disabled=unavailable;x.button.setAttribute('aria-disabled',String(unavailable))}undo.disabled=conflicted||!count;undo.setAttribute('aria-disabled',String(undo.disabled));const direction=level==='kiwami'?(last?`次は${last==='row'?'列':'行'}`:'行か列を選ぼう'):level==='oni'?(progress.phase?'次は1から9':'まず上の段に7・8・9'):'';status.textContent=progress.finished?`クリア！ ${count}回で並べたよ`:cap===null?`${count}回 ${direction}`:`あと${cap-count}回 ${direction}`;if(progress.finished)offerCopy(`たてよこシフト ${labels[level]} ${count}回でクリア\nhttps://game.kihamda.net/play-shift.html`);else{copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true}}
     shiftRestartGuard=()=>{if(conflicted)return;if(!update(session.restart()))return;start()};cleanup=()=>{shiftRestartGuard=null;delete board.dataset.shiftSize;modes.remove();refresh.remove()};showRecord();render();
   },
   swap(reset) {
@@ -3413,10 +3413,24 @@ function setDailyLink(game, label) {
 }
 // Saved progress is considered only after the game's own parser validates it.
 let swapModelLoading;
+const dailyAssetBase = document.currentScript?.src;
+let dailyLevelsLoading;
 async function findUntouchedDaily() {
   const candidates = dailyOrder.filter(game => game !== id);
   const date = todayInTokyo();
   try {
+    if (!gardenLevels || !sumLevels || !pathLevels) {
+      if (!dailyAssetBase) throw Error('daily data path unavailable');
+      dailyLevelsLoading ||= Promise.all([gardenLevels,sumLevels,pathLevels].map(async (levels,index) => {
+        if (levels) return levels;
+        const game=['garden','sum','path'][index];
+        const response=await fetch(new URL(`${game}-levels.json`,dailyAssetBase));
+        if (!response.ok) throw Error('daily data unavailable');
+        return response.json();
+      })).then(([garden,sum,path])=>{gardenLevels ||= garden;sumLevels ||= sum;pathLevels ||= path;})
+        .catch(error=>{dailyLevelsLoading=null;throw error});
+      await dailyLevelsLoading;
+    }
     for (const game of [...candidates]) {
       if (localStorage.getItem(`kihamda-daily-clear-v1-${game}-${date}`) === '1') {
         candidates.splice(candidates.indexOf(game), 1);
@@ -3490,12 +3504,10 @@ async function findUntouchedDaily() {
         return result.ok && !result.warning && (day<date || session.view().wins===0);
       } catch (_) { return false; }
     }
-    function validUnclearedBalanceLegacy(key, raw) {
-      if (!/^kihamda-daily-balance(?:-previous)?$/.test(key)) return false;
-      try {
-        const value=JSON.parse(raw), day=value?.date, time=Date.parse(`${day}T00:00:00Z`);
-        const other=localStorage.getItem(key.endsWith('-previous')?'kihamda-daily-balance':'kihamda-daily-balance-previous');
-        if (other!==null && JSON.parse(other)?.date===day) return false;
+    function validUnclearedBalanceLegacy(records) {
+      if (!Array.isArray(records) || records.length>2 || new Set(records.map(record=>record?.date)).size!==records.length) return false;
+      return records.every(value=>{
+        const day=value?.date, time=Date.parse(`${day}T00:00:00Z`);
         const index=n=>Number.isInteger(n)&&n>=0&&n<4;
         return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(time) &&
           new Date(time).toISOString().slice(0,10)===day && day<=date &&
@@ -3506,7 +3518,20 @@ async function findUntouchedDaily() {
           new Set(value.answer).size===value.answer.length && Number.isSafeInteger(value.count) &&
           value.count>=value.pairs.length && typeof value.finished==='boolean' && (!value.finished||value.answer.length===4) &&
           (day<date || !value.finished || !value.answer.every((item,i)=>item===generateDailyBalance(day)[i]));
-      } catch (_) { return false; }
+      });
+    }
+    function validUnclearedSwapLegacy(records) {
+      if (!Array.isArray(records) || records.length > 2 || new Set(records.map(record=>record?.date)).size !== records.length) return false;
+      return records.every(record=>{
+        const day=record?.date, time=Date.parse(`${day}T00:00:00Z`), values=record?.values;
+        if (typeof day!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(time) || new Date(time).toISOString().slice(0,10)!==day || day>date ||
+            !Number.isSafeInteger(record.moves) || record.moves<0 || !Array.isArray(values) || values.length!==9 ||
+            !values.every(value=>Number.isInteger(value)&&value>=1&&value<=9) || new Set(values).size!==9) return false;
+        if (day<date) return true;
+        const sums=v=>[v[0]+v[1]+v[2],v[3]+v[4]+v[5],v[6]+v[7]+v[8],v[0]+v[3]+v[6],v[1]+v[4]+v[7],v[2]+v[5]+v[8]];
+        const goalSums=sums(generateDailySwap(day).goal);
+        return sums(values).some((value,i)=>value!==goalSums[i]);
+      });
     }
     function validUnclearedSortLegacy(key, raw) {
       if (!/^kihamda-daily-sort(?:-previous)?$/.test(key)) return false;
@@ -3540,7 +3565,7 @@ async function findUntouchedDaily() {
     if (candidates.includes('swap') && typeof swapFive === 'undefined' &&
         Array.from({length:localStorage.length}, (_,i)=>localStorage.key(i)).some(key=>
           /^kihamda-swap-v1-(easy|normal|hard|oni|kiwami)-daily(?:-previous)?$/.test(key))) {
-      const gameScript=[...document.querySelectorAll('script[src]')].find(script=>/\/game(?:-no-shift|-three|-number|-mirror|-series|-shift)?\.js$/.test(new URL(script.src).pathname));
+      const gameScript=[...document.querySelectorAll('script[src]')].find(script=>/\/game(?:-no-shift|-daily|-garden|-sum|-path|-three|-number|-mirror|-series|-shift)?\.js$/.test(new URL(script.src).pathname));
       if (!gameScript) throw Error('swap model path unavailable');
       swapModelLoading ||= new Promise((resolve,reject)=>{
         const script=document.createElement('script');
@@ -3565,7 +3590,18 @@ async function findUntouchedDaily() {
           }
         }
         if ((game==='swap' || game==='balance') && validUnclearedSession(game,key,localStorage.getItem(key))) continue;
-        if (game==='balance' && validUnclearedBalanceLegacy(key,localStorage.getItem(key))) continue;
+        if (game==='swap' && (key==='kihamda-daily-swap' || key==='kihamda-daily-swap-previous')) {
+          try {
+            const records=['kihamda-daily-swap','kihamda-daily-swap-previous'].map(name=>localStorage.getItem(name)).filter(raw=>raw!==null).map(raw=>JSON.parse(raw));
+            if (validUnclearedSwapLegacy(records)) continue;
+          } catch (_) {}
+        }
+        if (game==='balance' && (key==='kihamda-daily-balance' || key==='kihamda-daily-balance-previous')) {
+          try {
+            const records=['kihamda-daily-balance','kihamda-daily-balance-previous'].map(name=>localStorage.getItem(name)).filter(raw=>raw!==null).map(raw=>JSON.parse(raw));
+            if (validUnclearedBalanceLegacy(records)) continue;
+          } catch (_) {}
+        }
         if (game==='sort' && validUnclearedSortLegacy(key,localStorage.getItem(key))) continue;
         if ((game==='lights' || game==='circuit' || game==='garden') && validUnclearedBoardLegacy(game,key,localStorage.getItem(key))) continue;
         if ((game==='sum' || game==='path') && (key===`kihamda-daily-${game}` || key===`kihamda-daily-${game}-previous`)) {
@@ -3587,15 +3623,14 @@ async function findUntouchedDaily() {
       }
     }
     if (!candidates.length) return null;
-    if (typeof indexedDB.databases !== 'function') return null;
-    const databases=await indexedDB.databases();
-    if (databases.some(item=>item.name==='kihamda-games-daily')) {
+    const databases=typeof indexedDB.databases==='function'?await indexedDB.databases():null;
+    if (!databases || databases.some(item=>item.name==='kihamda-games-daily')) {
       const keys=await new Promise((resolve,reject)=>{
         const request=indexedDB.open('kihamda-games-daily');
-        let timedOut=false;
+        let timedOut=false, absent=false;
         const timer=setTimeout(()=>{timedOut=true;reject(Error('database timeout'))},3000);
-        request.onupgradeneeded=()=>request.transaction.abort();
-        request.onerror=()=>{clearTimeout(timer);reject(request.error)};
+        request.onupgradeneeded=()=>{absent=true;request.transaction.abort()};
+        request.onerror=()=>{clearTimeout(timer);if(absent)resolve([]);else reject(request.error)};
         request.onsuccess=()=>{
           const db=request.result;
           if (timedOut) {db.close();return}
@@ -3619,7 +3654,9 @@ async function findUntouchedDaily() {
         if (!game) continue;
         const parser=parsers[game];
         let validPast=false;
-        if (parser && Array.isArray(records) && records.length<=2) {
+        if (game==='swap' && key==='swap') validPast=validUnclearedSwapLegacy(records);
+        else if (game==='balance' && key==='balance') validPast=validUnclearedBalanceLegacy(records);
+        else if (parser && Array.isArray(records) && records.length<=2) {
           const parsed=parser(key, [records[0]===undefined?null:JSON.stringify(records[0]), records[1]===undefined?null:JSON.stringify(records[1])]);
           validPast=eligibleProgress(game, key, parsed);
         }
