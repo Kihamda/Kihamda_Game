@@ -74,13 +74,17 @@ function generatePathPuzzle(year, month, dayOfMonth) {
 }
   let dailyUpdateSequence=0;
   async function readLegacyDailyDatabase() {
-    if (typeof indexedDB.databases !== 'function') return {};
-    const databases=await indexedDB.databases();
-    if (!databases.some(item=>item.name==='kihamda-games-daily')) return {};
+    if (typeof indexedDB.databases === 'function') {
+      try {
+        const databases=await indexedDB.databases();
+        if (!databases.some(item=>item.name==='kihamda-games-daily')) return {};
+      } catch (_) { /* Fall back to opening the database without creating it. */ }
+    }
     return new Promise((resolve,reject)=>{
       const request=indexedDB.open('kihamda-games-daily');
-      request.onupgradeneeded=()=>request.transaction.abort();
-      request.onerror=()=>reject(request.error);
+      let absent=false;
+      request.onupgradeneeded=()=>{absent=true;request.transaction.abort();};
+      request.onerror=()=>absent?resolve({}):reject(request.error);
       request.onsuccess=()=>{
         const db=request.result;
         try {
@@ -491,27 +495,27 @@ function generatePathPuzzle(year, month, dayOfMonth) {
       if(!dates.has(today))cursor-=86400000;
       while(dates.has(new Date(cursor).toISOString().slice(0,10))){streak++;cursor-=86400000;}
       links.forEach((link,i)=>{
-        link.querySelector('.daily-badge')?.remove();
-        if(cleared.has(games[i])){const badge=document.createElement('span');badge.className='daily-badge';badge.textContent='クリア済み';link.append(badge);}
+        const badge=link.querySelector('.daily-badge');
+        if(!cleared.has(games[i])) badge?.remove();
+        else if(!badge){const added=document.createElement('span');added.className='daily-badge';added.textContent='クリア済み';link.append(added);}
       });
-      summary.textContent=`今日 ${cleared.size} / 8 クリア　連続クリア ${streak}日`;
+      const text=`今日 ${cleared.size} / 8 クリア　連続クリア ${streak}日`;
+      if(summary.textContent!==text) summary.textContent=text;
       summary.hidden=note.hidden=false;
     } catch (_) { summary.hidden=note.hidden=true; }
   }
   let gardenLevelsPromise, sumLevelsPromise, pathLevelsPromise, sortLevelsPromise, swapEnginePromise;
   async function refreshDailySummary() {
     const sequence=++dailyUpdateSequence;
-    updateDailySummary();
+    // Show immediately available results even if legacy storage or data loading stalls.
+    if(summary.hidden) updateDailySummary();
     let records={};
-    try { records=await readLegacyDailyDatabase(); } catch (_) {}
-    if(sequence!==dailyUpdateSequence) return;
-    updateDailySummary(records);
     const modes=['easy','normal','hard','oni','kiwami'];
     const hasRecords=game=>{
       try { return modes.some(mode=>records[`${game}-${mode}-v2`]?.length || localStorage.getItem(`kihamda-daily-${game}-${mode}-v2`)!==null || localStorage.getItem(`kihamda-daily-${game}-${mode}-v2-previous`)!==null); } catch (_) { return false; }
     };
     let gardenLevels=null, sumLevels=null, pathLevels=null, sortLevels=null, swapEngine=null;
-    try {
+    const loadSwap=async()=>{try {
       if(modes.some(mode=>localStorage.getItem(`kihamda-swap-v1-${mode}-daily`)!==null || localStorage.getItem(`kihamda-swap-v1-${mode}-daily-previous`)!==null)) {
         swapEnginePromise ||= new Promise((resolve,reject)=>{
           const script=document.createElement('script');script.src='swap-five.js';
@@ -519,24 +523,33 @@ function generatePathPuzzle(year, month, dayOfMonth) {
         });
         swapEngine=await swapEnginePromise;
       }
-    } catch (_) { swapEnginePromise=null; }
-    if(hasRecords('garden')) try {
+    } catch (_) { swapEnginePromise=null; }};
+    const loadGarden=async()=>{if(hasRecords('garden')) try {
       gardenLevelsPromise ||= fetch('garden-levels.json').then(response=>{if(!response.ok)throw Error('Garden data unavailable');return response.json();});
       gardenLevels=await gardenLevelsPromise;
-    } catch (_) { gardenLevelsPromise=null; }
-    if(hasRecords('sum')) try {
+    } catch (_) { gardenLevelsPromise=null; }};
+    const loadSum=async()=>{if(hasRecords('sum')) try {
       sumLevelsPromise ||= fetch('sum-levels.json').then(response=>{if(!response.ok)throw Error('Sum data unavailable');return response.json();});
       sumLevels=await sumLevelsPromise;
-    } catch (_) { sumLevelsPromise=null; }
-    if(hasRecords('path')) try {
+    } catch (_) { sumLevelsPromise=null; }};
+    const loadPath=async()=>{if(hasRecords('path')) try {
       pathLevelsPromise ||= fetch('path-levels.json').then(response=>{if(!response.ok)throw Error('Path data unavailable');return response.json();});
       pathLevels=await pathLevelsPromise;
-    } catch (_) { pathLevelsPromise=null; }
-    if(hasRecords('sort')) try {
+    } catch (_) { pathLevelsPromise=null; }};
+    const loadSort=async()=>{if(hasRecords('sort')) try {
       sortLevelsPromise ||= fetch('sort-levels.json').then(response=>{if(!response.ok)throw Error('Sort data unavailable');return response.json();});
       sortLevels=await sortLevelsPromise;
-    } catch (_) { sortLevelsPromise=null; }
-    if(sequence===dailyUpdateSequence) updateDailySummary(records,gardenLevels,sumLevels,pathLevels,sortLevels,swapEngine);
+    } catch (_) { sortLevelsPromise=null; }};
+    const render=()=>{if(sequence===dailyUpdateSequence) updateDailySummary(records,gardenLevels,sumLevels,pathLevels,sortLevels,swapEngine);};
+    const loadAvailable=()=>Promise.all([loadSwap(),loadGarden(),loadSum(),loadPath(),loadSort()].map(promise=>promise.then(render)));
+    const localLoad=loadAvailable();
+    const databaseLoad=readLegacyDailyDatabase().catch(()=>({})).then(found=>{
+      if(sequence!==dailyUpdateSequence) return;
+      records=found;
+      render();
+      return loadAvailable();
+    });
+    await Promise.all([localLoad,databaseLoad]);
   }
   refreshDailySummary();
   window.addEventListener('pageshow',refreshDailySummary);

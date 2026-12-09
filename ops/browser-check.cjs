@@ -26,6 +26,39 @@ const server = http.createServer((req, res) => {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch({headless:true, ...(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {})});
   try {
+    // Home progress stays stable during refresh and remains usable by keyboard.
+    for (const width of [375,1280]) {
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.goto(origin);
+      await p.evaluate(()=>localStorage.setItem(`kihamda-daily-clear-v1-swap-${new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}`,'1'));
+      await p.reload();
+      await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      const link=p.getByRole('link',{name:/たし算スワップ.*クリア済み/});
+      assert.equal(await link.count(),1);
+      await p.locator('.cta').focus(); await p.keyboard.press('Tab');
+      assert(await link.evaluate(el=>el===document.activeElement));
+      await p.evaluate(()=>{window.badgeBefore=document.querySelector('.daily-badge');window.progressMutations=0;new MutationObserver(records=>window.progressMutations+=records.length).observe(document.querySelector('.daily-summary'),{childList:true,subtree:true,characterData:true});window.dispatchEvent(new Event('storage'));});
+      await p.waitForTimeout(300);
+      assert(await p.evaluate(()=>window.badgeBefore===document.querySelector('.daily-badge')&&window.progressMutations===0));
+      assert(await link.evaluate(el=>el===document.activeElement));
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.keyboard.press('Enter'); await p.waitForURL(/game\.html\?game=swap/);
+      await p.close();
+    }
+    // Read existing IndexedDB records even when the database-listing API is unavailable.
+    {
+      const p=await browser.newPage();
+      await p.addInitScript(()=>{window.listDatabases=indexedDB.databases.bind(indexedDB);Object.defineProperty(indexedDB,'databases',{value:undefined});});
+      await p.goto(origin);
+      await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 0 / 8 クリア'));
+      assert.equal(await p.evaluate(async()=> (await window.listDatabases()).some(db=>db.name==='kihamda-games-daily')),false);
+      const record={date:await p.evaluate(()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())),cells:Array(16).fill(false),moves:1};
+      await p.evaluate(async record=>{const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily',1);r.onupgradeneeded=()=>r.result.createObjectStore('games');r.onsuccess=()=>resolve(r.result)});await new Promise(resolve=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').put([record],'lights');tx.oncomplete=resolve});db.close()},record);
+      await p.reload();await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+      assert.deepEqual(await p.evaluate(async()=>{const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily');r.onsuccess=()=>resolve(r.result)});const value=await new Promise(resolve=>{const r=db.transaction('games').objectStore('games').get('lights');r.onsuccess=()=>resolve(r.result)});db.close();return value}),[record]);
+      assert.equal(await p.evaluate(()=>localStorage.length),0);
+      await p.close();
+    }
     // Complete a daily puzzle through the board and verify the resulting navigation and home count.
     for (const width of [375,1280]) {
       const p=await browser.newPage({viewport:{width,height:800}});
@@ -33,6 +66,7 @@ const server = http.createServer((req, res) => {
         Object.defineProperty(navigator, 'share', {value: async data => { window.shared = data; if (window.rejectShare) throw new Error('share failed'); }});
         Object.defineProperty(navigator, 'clipboard', {value: {writeText: async value => { window.copied = value; }}});
       });
+      if (width===375) await p.addInitScript(()=>Object.defineProperty(indexedDB,'databases',{value:()=>Promise.reject(new Error('listing unavailable'))}));
       await p.goto(`${origin}/game.html?game=sum&difficulty=easy`);
       await p.waitForFunction(()=>document.querySelectorAll('#board button').length===6&&!document.querySelector('#restart').disabled);
       const selection=await p.evaluate(()=>{const {values,target}=generateFiveSum('easy',todayInTokyo());for(let a=0;a<values.length;a++)for(let b=a+1;b<values.length;b++)for(let c=b+1;c<values.length;c++)if(values[a]+values[b]+values[c]===target)return [a,b,c];return null});
@@ -162,6 +196,57 @@ const server = http.createServer((req, res) => {
       await p.goto(`${origin}/index.html`);await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
       assert.equal(await p.locator('.daily-link').nth(index).locator('.daily-badge').count(),1);
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await p.close();
+    }
+    // Legacy swap progress remains eligible unless today's board is solved.
+    {
+      const p=await browser.newPage();
+      await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      await p.goto(`${origin}/game.html?game=sort&mode=daily`);
+      await p.waitForFunction(()=>typeof findUntouchedDaily==='function');
+      const result=await p.evaluate(async()=>{
+        localStorage.clear();
+        const date=todayInTokyo(), puzzle=generateDailySwap(date), key='kihamda-daily-swap';
+        const active={date,values:puzzle.values,moves:0}, solved={date,values:puzzle.goal,moves:3};
+        const check=async value=>{const raw=JSON.stringify(value);localStorage.setItem(key,raw);return [await findUntouchedDaily(),localStorage.getItem(key)===raw]};
+        const past=await check({...active,date:'2000-01-01'}), unfinished=await check(active), cleared=await check(solved), invalid=await check({...active,values:Array(9).fill(1)});
+        localStorage.setItem(key,JSON.stringify(active));localStorage.setItem(`${key}-previous`,JSON.stringify(active));
+        const duplicate=await findUntouchedDaily();localStorage.clear();
+        const db=await openDailyDatabase();
+        const write=value=>new Promise((resolve,reject)=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').put(value,'swap');tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});
+        await write([active]);const idbUnfinished=await findUntouchedDaily();
+        await write([solved]);const idbCleared=await findUntouchedDaily();
+        const stored=await new Promise((resolve,reject)=>{const tx=db.transaction('games','readonly'),get=tx.objectStore('games').get('swap');tx.oncomplete=()=>resolve(get.result);tx.onabort=()=>reject(tx.error)});
+        db.close();return {past,unfinished,cleared,invalid,duplicate,idbUnfinished,idbCleared,stored,solved};
+      });
+      for(const name of ['past','unfinished'])assert.equal(result[name][0],'swap',name);
+      for(const name of ['cleared','invalid'])assert.notEqual(result[name][0],'swap',name);
+      for(const name of ['past','unfinished','cleared','invalid'])assert(result[name][1],name);
+      assert.notEqual(result.duplicate,'swap');
+      assert.equal(result.idbUnfinished,'swap');assert.notEqual(result.idbCleared,'swap');
+      assert.deepEqual(result.stored,[result.solved]);await p.close();
+    }
+    // Legacy balance records in IndexedDB remain untouched while recommendations are checked.
+    {
+      const p=await browser.newPage();
+      await p.goto(`${origin}/game.html?game=swap&mode=daily`);
+      const result=await p.evaluate(async()=>{
+        localStorage.clear();
+        const db=await openDailyDatabase(), date=todayInTokyo(), order=generateDailyBalance(date);
+        const active={date,pairs:[[0,1]],answer:[0],count:1,finished:false};
+        const wrong={...active,answer:[...order].reverse(),finished:true}, solved={...active,answer:order,finished:true};
+        const check=async records=>{
+          await new Promise((resolve,reject)=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').put(records,'balance');tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});
+          const next=await findUntouchedDaily();
+          const saved=await new Promise((resolve,reject)=>{const tx=db.transaction('games','readonly'),get=tx.objectStore('games').get('balance');tx.oncomplete=()=>resolve(get.result);tx.onabort=()=>reject(tx.error)});
+          return {next,preserved:JSON.stringify(saved)===JSON.stringify(records)};
+        };
+        const results={past:await check([{...active,date:'2000-01-01'}]),active:await check([active]),wrong:await check([wrong]),solved:await check([solved]),invalid:await check([{...active,pairs:[[0,0]]}]),duplicate:await check([active,active])};
+        db.close();return results;
+      });
+      for(const name of ['past','active','wrong'])assert.equal(result[name].next,'balance',name);
+      for(const name of ['solved','invalid','duplicate'])assert.notEqual(result[name].next,'balance',name);
+      for(const value of Object.values(result))assert(value.preserved);
+      await p.close();
     }
     // Versioned swap records use the same replay validator as the game.
     {
@@ -393,27 +478,27 @@ const server = http.createServer((req, res) => {
       await page.evaluate(()=>{localStorage.setItem('kihamda-daily-lights',JSON.stringify({date:'2026-10-30',cells:Array(16).fill(false),moves:1}));localStorage.setItem('kihamda-daily-clear-v1-path-2026-10-29','1');});
       const beforeLegacyLights=await page.evaluate(()=>JSON.stringify({...localStorage}));
       await page.reload();
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 1 / 8 クリア　連続クリア 2日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 1 / 8 クリア　連続クリア 2日');
       assert((await page.locator('.daily-link').nth(3).innerText()).includes('クリア済み'));
       assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeLegacyLights);
       await page.evaluate(()=>localStorage.setItem('kihamda-daily-lights-previous',localStorage.getItem('kihamda-daily-lights')));
       await page.reload();
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 0 / 8 クリア　連続クリア 1日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 1日');
       await page.evaluate(()=>{localStorage.removeItem('kihamda-daily-lights-previous');localStorage.setItem('kihamda-daily-lights',JSON.stringify({date:'2026-10-30',cells:Array(16).fill(false),moves:-1}));});
       await page.reload();
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 0 / 8 クリア　連続クリア 1日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 1日');
       await page.evaluate(()=>localStorage.setItem('kihamda-daily-lights',JSON.stringify({date:'2026-10-30',cells:Array(16).fill(false),moves:1})));
       await page.goto(`${origin}/game.html?game=lights&mode=daily&difficulty=legacy`);
       await page.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
       await page.waitForFunction(()=>localStorage.getItem('kihamda-daily-clear-v1-lights-2026-10-30')==='1');
       await page.goto(origin);
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 1 / 8 クリア　連続クリア 2日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 1 / 8 クリア　連続クリア 2日');
       assert((await page.locator('.daily-link').nth(3).innerText()).includes('クリア済み'));
       assert.equal(await page.evaluate(()=>localStorage.getItem('kihamda-daily-lights')),JSON.stringify({date:'2026-10-30',cells:Array(16).fill(false),moves:1}));
       await page.evaluate(()=>{localStorage.setItem('kihamda-daily-result-v1-swap-2026-10-30','0');localStorage.setItem('kihamda-daily-result-v1-balance-2026-10-30','0');localStorage.setItem('kihamda-daily-result-v1-balance-2026-10-28','1');localStorage.setItem('kihamda-daily-result-v1-swap-2026-10-27','bad');});
       const legacyBefore=await page.evaluate(()=>JSON.stringify({...localStorage}));
       await page.reload();
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 2 / 8 クリア　連続クリア 3日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 2 / 8 クリア　連続クリア 3日');
       assert.equal(await page.locator('.daily-badge').count(),2);
       assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),legacyBefore);
       await page.goto(`${origin}/game.html?game=balance&mode=daily`);
@@ -422,45 +507,45 @@ const server = http.createServer((req, res) => {
       await page.evaluate(value=>localStorage.setItem('kihamda-daily-balance',JSON.stringify(value)),balance);
       const beforeBalance=await page.evaluate(()=>JSON.stringify({...localStorage}));
       await page.goto(origin);
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 3 / 8 クリア　連続クリア 3日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 3 / 8 クリア　連続クリア 3日');
       assert((await page.locator('.daily-link').nth(1).innerText()).includes('クリア済み'));
       assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeBalance);
       await page.evaluate(value=>localStorage.setItem('kihamda-daily-balance',JSON.stringify({...value,answer:[...value.answer].reverse()})),balance);
       await page.reload();
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 2 / 8 クリア　連続クリア 3日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 2 / 8 クリア　連続クリア 3日');
       await page.evaluate(value=>{localStorage.setItem('kihamda-daily-balance',JSON.stringify(value));localStorage.setItem('kihamda-daily-balance-previous',JSON.stringify(value));},balance);
       await page.reload();
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 2 / 8 クリア　連続クリア 3日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 2 / 8 クリア　連続クリア 3日');
       await page.goto(`${origin}/game.html?game=garden`);
       const gardenSolution=await page.evaluate(()=>generateLegacyGarden('2026-10-30'));
       const garden={date:'2026-10-30',cells:Array.from({length:16},(_,i)=>Boolean((gardenSolution>>i)&1)),moves:5};
       await page.evaluate(value=>{localStorage.removeItem('kihamda-daily-balance-previous');localStorage.setItem('kihamda-daily-garden',JSON.stringify(value));},garden);
       const beforeGarden=await page.evaluate(()=>JSON.stringify({...localStorage}));
       await page.goto(origin);
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 4 / 8 クリア　連続クリア 3日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 4 / 8 クリア　連続クリア 3日');
       assert((await page.locator('.daily-link').nth(4).innerText()).includes('クリア済み'));
       assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeGarden);
       await page.evaluate(value=>localStorage.setItem('kihamda-daily-garden',JSON.stringify({...value,cells:value.cells.map((cell,i)=>i===0?!cell:cell)})),garden);
       await page.reload();
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 3 / 8 クリア　連続クリア 3日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 3 / 8 クリア　連続クリア 3日');
       await page.evaluate(value=>{localStorage.setItem('kihamda-daily-garden',JSON.stringify(value));localStorage.setItem('kihamda-daily-garden-previous',JSON.stringify(value));},garden);
       await page.reload();
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 3 / 8 クリア　連続クリア 3日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 3 / 8 クリア　連続クリア 3日');
       await page.goto(`${origin}/game.html?game=circuit`);
       assert(await page.evaluate(()=>circuitSolved(generateCircuitPuzzle(2026,10,30).masks)));
       const circuit={date:'2026-10-30',turns:Array(9).fill(0),moves:5};
       await page.evaluate(value=>localStorage.setItem('kihamda-daily-circuit',JSON.stringify(value)),circuit);
       const beforeCircuit=await page.evaluate(()=>JSON.stringify({...localStorage}));
       await page.goto(origin);
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 4 / 8 クリア　連続クリア 3日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 4 / 8 クリア　連続クリア 3日');
       assert((await page.locator('.daily-link').nth(2).innerText()).includes('クリア済み'));
       assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeCircuit);
       await page.evaluate(value=>localStorage.setItem('kihamda-daily-circuit',JSON.stringify({...value,turns:[1,...value.turns.slice(1)]})),circuit);
       await page.reload();
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 3 / 8 クリア　連続クリア 3日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 3 / 8 クリア　連続クリア 3日');
       await page.evaluate(value=>{localStorage.setItem('kihamda-daily-circuit',JSON.stringify(value));localStorage.setItem('kihamda-daily-circuit-previous',JSON.stringify(value));},circuit);
       await page.reload();
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 3 / 8 クリア　連続クリア 3日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 3 / 8 クリア　連続クリア 3日');
       await page.goto(`${origin}/game.html?game=sort&mode=daily`);
       const sortActions=await page.evaluate(()=>{
         const initial=generateDailySortPuzzle(2026,10,30), queue=[[initial,[]]], seen=new Set([JSON.stringify(initial)]);
@@ -480,15 +565,15 @@ const server = http.createServer((req, res) => {
       await page.evaluate(value=>localStorage.setItem('kihamda-daily-sort',JSON.stringify(value)),sort);
       const beforeSort=await page.evaluate(()=>JSON.stringify({...localStorage}));
       await page.goto(origin);
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 4 / 8 クリア　連続クリア 3日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 4 / 8 クリア　連続クリア 3日');
       assert((await page.locator('.daily-link').nth(7).innerText()).includes('クリア済み'));
       assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeSort);
       for(const actions of [sortActions.slice(0,-1),[...sortActions,[0,1]],[[9,0]]]) {
         await page.evaluate(value=>localStorage.setItem('kihamda-daily-sort',JSON.stringify(value)),{...sort,actions});
-        await page.reload();assert.equal(await page.locator('.daily-summary').textContent(),'今日 3 / 8 クリア　連続クリア 3日');
+        await page.reload();await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 3 / 8 クリア　連続クリア 3日');
       }
       await page.evaluate(value=>{localStorage.setItem('kihamda-daily-sort',JSON.stringify(value));localStorage.setItem('kihamda-daily-sort-previous',JSON.stringify(value));},sort);
-      await page.reload();assert.equal(await page.locator('.daily-summary').textContent(),'今日 3 / 8 クリア　連続クリア 3日');
+      await page.reload();await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 3 / 8 クリア　連続クリア 3日');
       await page.evaluate(async records=>{
         localStorage.clear();
         const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('kihamda-games-daily',1);r.onupgradeneeded=()=>r.result.createObjectStore('games');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
@@ -508,12 +593,12 @@ const server = http.createServer((req, res) => {
       assert.deepEqual(await page.evaluate(async()=>{const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily');r.onsuccess=()=>resolve(r.result)});const record=await new Promise(resolve=>{const r=db.transaction('games').objectStore('games').get('lights-kiwami-v2');r.onsuccess=()=>resolve(r.result)});db.close();return record}),[{date:'2026-10-30',cells:Array(25).fill(false),moves:8}]);
       await page.evaluate(async()=>{const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily');r.onsuccess=()=>resolve(r.result)});await new Promise(resolve=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').clear();tx.oncomplete=resolve});db.close();localStorage.setItem('kihamda-daily-lights-hard-v2',JSON.stringify({date:'2026-10-30',cells:Array(16).fill(false),moves:4}));});
       const versionedBefore=await page.evaluate(()=>JSON.stringify({...localStorage}));
-      await page.reload();assert.equal(await page.locator('.daily-summary').textContent(),'今日 1 / 8 クリア　連続クリア 1日');
+      await page.reload();await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 1 / 8 クリア　連続クリア 1日');
       assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),versionedBefore);
       await page.evaluate(()=>localStorage.setItem('kihamda-daily-lights-hard-v2-previous',localStorage.getItem('kihamda-daily-lights-hard-v2')));
-      await page.reload();assert.equal(await page.locator('.daily-summary').textContent(),'今日 0 / 8 クリア　連続クリア 0日');
+      await page.reload();await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 0日');
       await page.evaluate(()=>{localStorage.removeItem('kihamda-daily-lights-hard-v2-previous');localStorage.setItem('kihamda-daily-lights-hard-v2',JSON.stringify({date:'2026-10-30',cells:[true,...Array(15).fill(false)],moves:4}));});
-      await page.reload();assert.equal(await page.locator('.daily-summary').textContent(),'今日 0 / 8 クリア　連続クリア 0日');
+      await page.reload();await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 0日');
       await page.goto(`${origin}/game.html?game=path`);
       const legacyPuzzles=await page.evaluate(()=>{
         const path=generatePathPuzzle(2026,10,30),sum=generateSumPuzzle(2026,10,30);
@@ -524,13 +609,13 @@ const server = http.createServer((req, res) => {
       await page.evaluate(records=>{localStorage.clear();for(const [game,record] of Object.entries(records))localStorage.setItem(`kihamda-daily-${game}`,JSON.stringify(record));},legacyPuzzles);
       const beforeLegacyPuzzles=await page.evaluate(()=>JSON.stringify({...localStorage}));
       await page.goto(origin);
-      assert.equal(await page.locator('.daily-summary').textContent(),'今日 2 / 8 クリア　連続クリア 1日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 2 / 8 クリア　連続クリア 1日');
       assert.equal(await page.locator('.daily-badge').count(),2);
       assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeLegacyPuzzles);
       await page.evaluate(records=>{localStorage.setItem('kihamda-daily-path',JSON.stringify({...records.path,route:records.path.route.slice(0,-1)}));localStorage.setItem('kihamda-daily-sum',JSON.stringify({...records.sum,cells:Array(9).fill(false)}));},legacyPuzzles);
-      await page.reload();assert.equal(await page.locator('.daily-summary').textContent(),'今日 0 / 8 クリア　連続クリア 0日');
+      await page.reload();await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 0日');
       await page.evaluate(records=>{for(const [game,record] of Object.entries(records)){localStorage.setItem(`kihamda-daily-${game}`,JSON.stringify(record));localStorage.setItem(`kihamda-daily-${game}-previous`,JSON.stringify(record));}},legacyPuzzles);
-      await page.reload();assert.equal(await page.locator('.daily-summary').textContent(),'今日 0 / 8 クリア　連続クリア 0日');
+      await page.reload();await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 0日');
       await page.evaluate(async records=>{localStorage.clear();const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily');r.onsuccess=()=>resolve(r.result)});await new Promise(resolve=>{const tx=db.transaction('games','readwrite');for(const [game,record] of Object.entries(records))tx.objectStore('games').put([record],game);tx.oncomplete=resolve});db.close()},legacyPuzzles);
       await page.reload();await page.waitForFunction(()=>document.querySelector('.daily-summary').textContent==='今日 2 / 8 クリア　連続クリア 1日');
       assert.equal(await page.evaluate(()=>localStorage.length),0);
@@ -540,13 +625,13 @@ const server = http.createServer((req, res) => {
       const easyCircuit={date:'2026-10-30',turns:Array(9).fill(0),moves:2};
       await page.evaluate(async record=>{localStorage.clear();const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily');r.onsuccess=()=>resolve(r.result)});await new Promise(resolve=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').clear();tx.oncomplete=resolve});db.close();localStorage.setItem('kihamda-daily-circuit-easy-v2',JSON.stringify(record));},easyCircuit);
       const beforeEasy=await page.evaluate(()=>JSON.stringify({...localStorage}));
-      await page.goto(origin);assert.equal(await page.locator('.daily-summary').textContent(),'今日 1 / 8 クリア　連続クリア 1日');
+      await page.goto(origin);await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 1 / 8 クリア　連続クリア 1日');
       assert((await page.locator('.daily-link').nth(2).innerText()).includes('クリア済み'));
       assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeEasy);
       await page.evaluate(record=>localStorage.setItem('kihamda-daily-circuit-easy-v2',JSON.stringify({...record,turns:[(record.turns[0]+1)%4,...record.turns.slice(1)]})),easyCircuit);
-      await page.reload();assert.equal(await page.locator('.daily-summary').textContent(),'今日 0 / 8 クリア　連続クリア 0日');
+      await page.reload();await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 0日');
       await page.evaluate(record=>{localStorage.setItem('kihamda-daily-circuit-easy-v2',JSON.stringify(record));localStorage.setItem('kihamda-daily-circuit-easy-v2-previous',JSON.stringify(record));},easyCircuit);
-      await page.reload();assert.equal(await page.locator('.daily-summary').textContent(),'今日 0 / 8 クリア　連続クリア 0日');
+      await page.reload();await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 0日');
       await page.evaluate(async record=>{localStorage.clear();const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily');r.onsuccess=()=>resolve(r.result)});await new Promise(resolve=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').put([record],'circuit-easy-v2');tx.oncomplete=resolve});db.close();},easyCircuit);
       await page.reload();await page.waitForFunction(()=>document.querySelector('.daily-summary').textContent==='今日 1 / 8 クリア　連続クリア 1日');
       assert.deepEqual(await page.evaluate(async()=>{const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily');r.onsuccess=()=>resolve(r.result)});const value=await new Promise(resolve=>{const r=db.transaction('games').objectStore('games').get('circuit-easy-v2');r.onsuccess=()=>resolve(r.result)});db.close();return value}),[easyCircuit]);
@@ -567,12 +652,12 @@ const server = http.createServer((req, res) => {
         },{mode,fixtures});
         await page.evaluate(async ({id,record})=>{localStorage.clear();const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily');r.onsuccess=()=>resolve(r.result)});await new Promise(resolve=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').clear();tx.oncomplete=resolve});db.close();localStorage.setItem(`kihamda-daily-${id}`,JSON.stringify(record));},{id,record});
         const before=await page.evaluate(()=>JSON.stringify({...localStorage}));
-        await page.goto(origin);assert.equal(await page.locator('.daily-summary').textContent(),'今日 1 / 8 クリア　連続クリア 1日');
+        await page.goto(origin);await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 1 / 8 クリア　連続クリア 1日');
         assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),before);
         await page.evaluate(({id,record})=>localStorage.setItem(`kihamda-daily-${id}`,JSON.stringify({...record,turns:[(record.turns[0]+1)%4,...record.turns.slice(1)]})),{id,record});
-        await page.reload();assert.equal(await page.locator('.daily-summary').textContent(),'今日 0 / 8 クリア　連続クリア 0日');
+        await page.reload();await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 0日');
         await page.evaluate(({id,record})=>{localStorage.setItem(`kihamda-daily-${id}`,JSON.stringify(record));localStorage.setItem(`kihamda-daily-${id}-previous`,JSON.stringify(record));},{id,record});
-        await page.reload();assert.equal(await page.locator('.daily-summary').textContent(),'今日 0 / 8 クリア　連続クリア 0日');
+        await page.reload();await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 0日');
         await page.evaluate(async ({id,record})=>{localStorage.clear();const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily');r.onsuccess=()=>resolve(r.result)});await new Promise(resolve=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').put([record],id);tx.oncomplete=resolve});db.close();},{id,record});
         await page.reload();await page.waitForFunction(()=>document.querySelector('.daily-summary').textContent==='今日 1 / 8 クリア　連続クリア 1日');
         assert.deepEqual(await page.evaluate(async id=>{const db=await new Promise(resolve=>{const r=indexedDB.open('kihamda-games-daily');r.onsuccess=()=>resolve(r.result)});const value=await new Promise(resolve=>{const r=db.transaction('games').objectStore('games').get(id);r.onsuccess=()=>resolve(r.result)});db.close();return value},id),[record]);

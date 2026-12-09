@@ -82,12 +82,12 @@ async function solve(page,game,partial=false){
     }
     await context.close();
     // Open the copied result in a fresh session on the following day.
-    for(const game of ['circuit','path','sum','sort']){
+    for(const [game,difficulty] of [['circuit','normal'],['path','easy'],['sum','easy'],...['easy','normal','hard','oni','kiwami'].map(mode=>['sort',mode])]){
       const sender=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await sender.newPage();
       await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
       const url=new URL(gameUrl(origin,game));
       if(game==='sort')url.searchParams.set('mode','daily');
-      if(game!=='circuit')url.searchParams.set('difficulty','easy');
+      url.searchParams.set('difficulty',difficulty);
       await p.goto(url.toString());
       await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
       const board=page=>page.locator('#board').evaluate(el=>({text:el.textContent,buttons:[...el.querySelectorAll('button')].map(b=>[b.textContent,b.className,b.getAttribute('aria-label')])}));
@@ -105,7 +105,7 @@ async function solve(page,game,partial=false){
         const solution=await p.evaluate(()=>{const {values,target}=generateFiveSum('easy','2026-10-30');for(let a=0;a<values.length;a++)for(let b=a+1;b<values.length;b++)for(let c=b+1;c<values.length;c++)if(values[a]+values[b]+values[c]===target)return [a,b,c]});
         assert(solution);for(const i of solution){await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       }else{
-        const buttons=p.locator('#board>button:not(.sort-undo)'),moves=JSON.parse(fs.readFileSync('ops/sort-five-fixtures.json','utf8')).easy;
+        const buttons=p.locator('#board>button:not(.sort-undo)'),moves=JSON.parse(fs.readFileSync('ops/sort-five-fixtures.json','utf8'))[difficulty];
         for(const [a,b] of moves){await buttons.nth(a).click();await buttons.nth(b).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       }
       }
@@ -114,6 +114,15 @@ async function solve(page,game,partial=false){
       await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});
       const shared=new URL((await p.evaluate(()=>navigator.clipboard.readText())).split('\n').at(-1));
       assert.equal(shared.searchParams.get('date'),'2026-10-30');
+      assert.equal(shared.searchParams.get('difficulty'),difficulty);
+      if(['path','sum'].includes(game)){
+        await p.clock.setFixedTime(new Date('2026-10-31T03:00:00Z'));
+        await p.evaluate(()=>{document.dispatchEvent(new Event('visibilitychange'));Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('denied')}}})});
+        await p.locator('#copy-result').click();
+        const manual=p.getByRole('textbox',{name:'下の文章を選んでコピーしてね'});
+        await manual.waitFor({state:'visible'});
+        assert.equal((await manual.inputValue()).split('\n').at(-1),shared.toString(),`${game}: yesterday's result remains available for manual copying`);
+      }
       const recipient=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),challenge=await recipient.newPage();
       await challenge.clock.install({time:new Date('2026-10-31T03:00:00Z')});
       const local=new URL(gameUrl(origin,game));for(const [key,value] of shared.searchParams)local.searchParams.set(key,value);
@@ -128,25 +137,55 @@ async function solve(page,game,partial=false){
       assert.equal(reshared.split('\n').at(-1),shared.toString(),`${game}: resharing retains the challenge URL`);
       await recipient.close();await sender.close();
     }
-    {
-      const legacy=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await legacy.newPage();
+    for(const game of ['circuit','lights','garden','sort']) {
+      const sender=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await sender.newPage();
       await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
-      const url=new URL(gameUrl(origin,'circuit'));url.searchParams.set('difficulty','legacy');url.searchParams.set('version','1');
+      const url=new URL(gameUrl(origin,game));if(game==='sort')url.searchParams.set('mode','daily');url.searchParams.set('difficulty','legacy');url.searchParams.set('version','1');
       await p.goto(url.toString());await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
-      const presses=(await p.evaluate(()=>generateCircuitPuzzle(2026,10,30).turns)).map(n=>(4-n)%4),cells=p.locator('#board button');
-      for(let i=0;i<presses.length;i++)for(let j=0;j<presses[i];j++){if((await p.locator('#status').textContent()).startsWith('クリア'))break;await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
-      await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
-      await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});
-      const copied=await p.evaluate(()=>navigator.clipboard.readText());
-      assert(copied.includes('リンク先は開いた日の以前の問題だよ'));
-      assert.equal(new URL(copied.split('\n').at(-1)).searchParams.get('date'),null);
-      await legacy.close();
+      const board=page=>page.locator('#board').evaluate(el=>({text:el.textContent,buttons:[...el.querySelectorAll('button')].map(b=>[b.textContent,b.className,b.getAttribute('aria-label')])}));
+      const original=await board(p);
+      async function finish(page){
+        const cells=page.locator('#board > button');
+        let moves;
+        if(game==='circuit')moves=(await page.evaluate(()=>generateCircuitPuzzle(2026,10,30).turns)).flatMap((n,i)=>Array((4-n)%4).fill([i]));
+        else if(game==='garden'){const mask=await page.evaluate(()=>generateLegacyGarden('2026-10-30'));moves=Array.from({length:16},(_,i)=>i).filter(i=>(mask>>i)&1).map(i=>[i]);}
+        else if(game==='lights'){await solve(page,game);return;}
+        else moves=await page.evaluate(()=>{const initial=generateDailySortPuzzle(2026,10,30),queue=[[initial,[]]],seen=new Set([JSON.stringify(initial)]);for(let k=0;k<queue.length;k++){const [state,path]=queue[k];if(state.every(t=>!t.length||(t.length===3&&t.every(x=>x===t[0]))))return path;for(let a=0;a<4;a++)for(let b=0;b<4;b++){if(a===b||!state[a].length||state[b].length===3||(state[b].length&&state[b].at(-1)!==state[a].at(-1)))continue;const next=state.map(t=>[...t]);next[b].push(next[a].pop());const key=JSON.stringify(next);if(!seen.has(key)){seen.add(key);queue.push([next,[...path,[a,b]]])}}}return null});
+        assert(moves,game);for(const move of moves){if((await page.locator('#status').textContent()).startsWith('クリア'))break;for(const i of move)await cells.nth(i).click()}
+      }
+      await finish(p);assert.match(await p.locator('#status').textContent(),/^クリア/);await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});
+      const shared=new URL((await p.evaluate(()=>navigator.clipboard.readText())).split('\n').at(-1));assert.equal(shared.searchParams.get('date'),'2026-10-30');
+      const recipient=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),q=await recipient.newPage();await q.clock.install({time:new Date('2026-10-31T03:00:00Z')});
+      const local=new URL(gameUrl(origin,game));for(const [key,value] of shared.searchParams)local.searchParams.set(key,value);await q.goto(local.toString());await q.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      assert.equal(await q.locator('#category').textContent(),'チャレンジ 2026-10-30');assert.deepEqual(await board(q),original,`${game}: legacy challenge reproduces original`);assert.match(await q.locator('#record').textContent(),/保存されません/);
+      const before=await q.evaluate(()=>JSON.stringify({...localStorage}));await finish(q);assert.match(await q.locator('#status').textContent(),/^クリア/);await q.locator('#copy-result').click();await q.locator('#copy-feedback').waitFor({state:'visible'});assert.equal((await q.evaluate(()=>navigator.clipboard.readText())).split('\n').at(-1),shared.toString());assert.equal(await q.evaluate(()=>JSON.stringify({...localStorage})),before);
+      for(const date of ['2026-02-30','2026-11-01']){local.searchParams.set('date',date);await q.goto(local.toString());assert.match(await q.locator('#title').textContent(),/開けない/)}
+      await recipient.close();await sender.close();
     }
     const denied=await browser.newContext();await denied.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>Promise.reject(new Error('denied'))}}));const p=await denied.newPage();
     await p.goto(gameUrl(origin,'garden'));await solve(p,'garden');await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});assert.equal(await p.locator('#copy-feedback').textContent(),'コピーできなかったよ');
     const manual=p.getByRole('textbox',{name:'下の文章を選んでコピーしてね'});assert(await manual.isVisible());assert((await manual.inputValue()).includes('https://game.kihamda.net/play-garden.html'));assert(await manual.evaluate(el=>document.activeElement===el&&el.selectionStart===0&&el.selectionEnd===el.value.length));
     for(const width of [375,1280]){await p.setViewportSize({width,height:800});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));const rect=await manual.boundingBox();assert(rect&&rect.x>=0&&rect.x+rect.width<=width)}
     await p.locator('#restart').click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled);assert(await manual.isHidden());await denied.close();
+    const noDatabase=await browser.newContext({permissions:['clipboard-read','clipboard-write']});
+    await noDatabase.addInitScript(()=>{indexedDB.open=()=>{throw new Error('database unavailable')}});
+    const temporaryLights=await noDatabase.newPage();
+    await temporaryLights.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+    await temporaryLights.goto(gameUrl(origin,'lights'));
+    await temporaryLights.waitForFunction(()=>document.querySelector('#record').textContent.includes('保存されない'));
+    const originalLights=await temporaryLights.locator('#board').evaluate(el=>[...el.querySelectorAll('button')].map(b=>b.className));
+    await solve(temporaryLights,'lights');await temporaryLights.locator('#copy-result').click();
+    await temporaryLights.locator('#copy-feedback').waitFor({state:'visible'});
+    const temporaryText=await temporaryLights.evaluate(()=>navigator.clipboard.readText());
+    assert.match(temporaryText,/#\d+ 2026-10-30 \d+手/);
+    const temporaryUrl=new URL(temporaryText.split('\n').at(-1));
+    assert.equal(temporaryUrl.searchParams.get('date'),'2026-10-30');
+    const recipient=await browser.newContext(),receivedLights=await recipient.newPage();
+    await receivedLights.clock.install({time:new Date('2026-10-31T03:00:00Z')});
+    const localLights=new URL(gameUrl(origin,'lights'));for(const [key,value] of temporaryUrl.searchParams)localLights.searchParams.set(key,value);
+    await receivedLights.goto(localLights.toString());
+    assert.deepEqual(await receivedLights.locator('#board').evaluate(el=>[...el.querySelectorAll('button')].map(b=>b.className)),originalLights);
+    await recipient.close();await noDatabase.close();
     const shareDenied=await browser.newContext();
     await shareDenied.addInitScript(()=>{Object.defineProperty(navigator,'share',{value:async()=>{throw new Error('share failed')}});Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('copy denied')}}})});
     const fallback=await shareDenied.newPage();await fallback.goto(gameUrl(origin,'garden'));await solve(fallback,'garden');
@@ -155,6 +194,14 @@ async function solve(page,game,partial=false){
     assert((await fallbackText.inputValue()).includes('https://game.kihamda.net/play-garden.html'));
     assert(await fallbackText.evaluate(el=>document.activeElement===el&&el.selectionStart===0&&el.selectionEnd===el.value.length));
     await shareDenied.close();
+    const delayedShare=await browser.newContext();
+    await delayedShare.addInitScript(()=>{let copies=0;Object.defineProperty(navigator,'share',{value:()=>new Promise((resolve,reject)=>{window.failShare=reject})});Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>++copies===1?Promise.resolve():Promise.reject(new Error('unexpected fallback'))}})});
+    const delayedPage=await delayedShare.newPage();await delayedPage.goto(gameUrl(origin,'garden'));await solve(delayedPage,'garden');
+    await delayedPage.locator('#share-result').click();await delayedPage.locator('#copy-result').click();
+    await delayedPage.locator('#copy-feedback').waitFor({state:'visible'});await delayedPage.evaluate(()=>window.failShare(new Error('late failure')));
+    await delayedPage.waitForTimeout(50);assert.equal(await delayedPage.locator('#copy-feedback').textContent(),'結果をコピーしたよ');
+    assert.equal(await delayedPage.locator('#manual-copy').count(),0,'a delayed share failure must not override a newer copy');
+    await delayedShare.close();
     const overlapping=await browser.newContext();
     await overlapping.addInitScript(()=>{let calls=0;Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>++calls===1?new Promise((resolve,reject)=>{window.failFirstCopy=reject}):Promise.resolve()}})});
     const overlapPage=await overlapping.newPage();await overlapPage.goto(gameUrl(origin,'garden'));await solve(overlapPage,'garden');
@@ -477,7 +524,7 @@ async function solve(page,game,partial=false){
     }
     const bottle=await browser.newContext();
     await bottle.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args)});
-    await bottle.route(/\/game(?:-no-shift)?\.js(?:\?.*)?$/,async route=>{
+    await bottle.route(/\/game(?:-no-shift|-daily)?\.js(?:\?.*)?$/,async route=>{
       const response=await route.fetch(),source=await response.text();
       const marker='function generateTrialSortPuzzle(mode,date){';
       assert(source.includes(marker));

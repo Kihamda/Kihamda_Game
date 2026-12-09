@@ -5,7 +5,7 @@ import struct
 from pathlib import Path
 import tempfile
 import unittest
-from fixed_pages import analytics_page, fixed_home, fixed_pages, fixed_game_script, ISOLATED_GAMES, social_images
+from fixed_pages import analytics_page, fixed_home, fixed_pages, fixed_game_script, ISOLATED_GAMES, NON_DAILY_GAMES, DAILY_DATA_GAMES, OTHER_DAILY_GAMES, social_images
 
 
 class Parser(HTMLParser):
@@ -30,19 +30,21 @@ class FixedPageTest(unittest.TestCase):
         pages = fixed_pages(site, 'a' * 40)
         for name, page in pages.items():
             game = name[5:-5]
-            script = f'game-{game}.js' if game in ISOLATED_GAMES else 'game-no-shift.js'
+            script = (f'game-{game}.js' if game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES) else
+                      'game-non-daily.js' if game in NON_DAILY_GAMES else
+                      'game-daily.js' if game in OTHER_DAILY_GAMES else 'game-no-shift.js')
             self.assertIn(f'/{script}'.encode(), page)
             if name == 'play-swap.html':
                 self.assertIn(b'/swap-five.js', page)
             else:
                 self.assertNotIn(b'/swap-five.js', page)
-        for selected in (None, *ISOLATED_GAMES):
+        for selected in (None, *ISOLATED_GAMES, *DAILY_DATA_GAMES, 'non-daily', 'daily'):
             script = fixed_game_script(site, selected)
             for game in ISOLATED_GAMES:
                 marker = f'const {game}Five='.encode()
                 self.assertIn(marker + (b'(()=>{' if game == selected else b'null;'), script)
             for name in ('gardenLevels', 'sumLevels', 'pathLevels'):
-                self.assertIn(f'{name}='.encode() + (b'null' if selected else b'{'), script)
+                self.assertIn(f'{name}='.encode() + (b'{' if selected is None or name == f'{selected}Levels' else b'null'), script)
             self.assertLess(len(script), (site / 'game.js').stat().st_size - 20000)
 
     def test_analytics_is_opt_in_and_validated_on_all_game_entries(self):

@@ -11,5 +11,53 @@ for(const width of [320,375,1280]){
  await search.fill('');assert.equal(await cards.filter({visible:true}).count(),2);assert(await p.locator('#no-results').isHidden());await filters.getByRole('button',{name:'すべて',exact:true}).click();await search.fill('花を咲かせよう');assert.equal(await cards.filter({visible:true}).count(),1);await search.fill('');assert.equal(await cards.filter({visible:true}).count(),20);
  await filters.getByRole('button',{name:'記憶',exact:true}).tap();assert(await p.locator('.card').filter({hasText:'ぎゃくからメモリー'}).isVisible());assert(await p.locator('.card').filter({hasText:'5秒ぴったり'}).isHidden());assert.deepEqual(errors,[]);await c.close();console.log(`${width}px: filter categories, keyboard, touch and layout passed`);
 }
+{
+ const c=await b.newContext(),p=await c.newPage(),requests=new Set();let release,allStarted;
+ const gate=new Promise(resolve=>{release=resolve});
+ const started=new Promise(resolve=>{allStarted=resolve});
+ await c.addInitScript(()=>{for(const game of ['garden','sum','path','sort'])localStorage.setItem(`kihamda-daily-${game}-easy-v2`,'{}')});
+ await c.route(/\/(garden|sum|path|sort)-levels\.json$/,async route=>{requests.add(new URL(route.request().url()).pathname);if(requests.size===4)allStarted();await gate;await route.continue()});
+ try {
+  await p.goto(url,{waitUntil:'domcontentloaded'});
+  await Promise.race([started,new Promise(resolve=>setTimeout(resolve,5000))]);
+  assert.equal(requests.size,4,'all required daily data requests must start without waiting for each other');
+ } finally {release()}
+ await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 0 / 8 クリア'));
+ await c.close();console.log('Daily data requests start concurrently and invalid records are not counted');
+}
+{
+ const c=await b.newContext(),p=await c.newPage();
+ await c.addInitScript(()=>{const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());localStorage.setItem(`kihamda-daily-clear-v1-lights-${today}`,'1');Object.defineProperty(indexedDB,'databases',{value:()=>new Promise(()=>{})})});
+ await p.goto(url);await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+ assert(await p.getByRole('link',{name:/ひかりのスイッチ.*クリア済み/}).isVisible());
+ await c.close();console.log('Available daily results display while legacy database listing is pending');
+}
+{
+ const date='2026-10-30',day=Math.floor(Date.UTC(2026,9,30)/86400000),fixture=JSON.parse(fs.readFileSync('ops/sum-five-fixtures.json','utf8')).easy[(day+7*Math.floor(day/100))%100];
+ const owners=fixture.values.map(value=>fixture.solution.includes(value)?0:-1),record={date,owners,moves:3};
+ const c=await b.newContext(),p=await c.newPage();
+ await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+ await c.addInitScript(record=>{localStorage.setItem('kihamda-daily-sum-easy-v2',JSON.stringify(record));localStorage.setItem('kihamda-daily-garden-easy-v2','{}');Object.defineProperty(indexedDB,'databases',{value:()=>new Promise(()=>{})})},record);
+ let release;const gate=new Promise(resolve=>{release=resolve});
+ await c.route(/\/garden-levels\.json$/,async route=>{await gate;await route.continue().catch(()=>{})});
+ try {
+  await p.goto(url,{waitUntil:'domcontentloaded'});
+  await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+  assert(await p.getByRole('link',{name:/ぴったり3枚.*クリア済み/}).isVisible());
+ } finally {release();await c.close()}
+ console.log('Local daily records display while another data request and database listing are pending');
+}
+{
+ const c=await b.newContext(),p=await c.newPage();
+ await c.addInitScript(()=>Object.defineProperty(indexedDB,'databases',{value:()=>Promise.reject(new Error('listing failed'))}));
+ await p.goto(url);
+ await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 0 / 8 クリア'));
+ const record={date:await p.evaluate(()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())),cells:Array(16).fill(false),moves:1};
+ await p.evaluate(async record=>{const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('kihamda-games-daily',1);req.onupgradeneeded=()=>req.result.createObjectStore('games');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});await new Promise((resolve,reject)=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').put([record],'lights');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close()},record);
+ await p.reload();await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+ assert(await p.getByRole('link',{name:/ひかりのスイッチ.*クリア済み/}).isVisible());
+ assert.deepEqual(await p.evaluate(async()=>{const db=await new Promise(resolve=>{const req=indexedDB.open('kihamda-games-daily');req.onsuccess=()=>resolve(req.result)});const value=await new Promise(resolve=>{const req=db.transaction('games').objectStore('games').get('lights');req.onsuccess=()=>resolve(req.result)});db.close();return value}),[record]);
+ await c.close();console.log('Daily database records remain visible when listing fails');
+}
 const c=await b.newContext({javaScriptEnabled:false}),p=await c.newPage();await p.goto(url);assert(await p.locator('.filters').isHidden());assert(await p.locator('.game-search').isHidden());assert.equal(await p.locator('.card').filter({visible:true}).count(),20);await c.close();console.log('JavaScript disabled: all games visible');
 }finally{await b.close();server.close()}})().catch(e=>{console.error(e);server.close();process.exitCode=1});
