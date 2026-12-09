@@ -45,6 +45,10 @@ class FixedPageTest(unittest.TestCase):
                 self.assertIn(marker + (b'(()=>{' if game == selected else b'null;'), script)
             for name in ('gardenLevels', 'sumLevels', 'pathLevels'):
                 self.assertIn(f'{name}='.encode() + (b'{' if selected is None or name == f'{selected}Levels' else b'null'), script)
+            if selected == 'non-daily':
+                for name in ('circuitRecoveryModules', 'lightsRecoveryModules', 'gardenRecoveryModules',
+                             'pathRecoveryModules', 'recoveryModules', 'sortRecoveryModules'):
+                    self.assertIn(f'const {name}=null;'.encode(), script)
             self.assertLess(len(script), (site / 'game.js').stat().st_size - 20000)
 
     def test_analytics_is_opt_in_and_validated_on_all_game_entries(self):

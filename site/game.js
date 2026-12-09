@@ -1942,14 +1942,14 @@ function offerCopy(text) {
   const isDailyResult=dailyDate===todayInTokyo() && /^(クリア！|ゴール！|正解！)/.test(status.textContent);
   const challengeDate=category.textContent.match(/^チャレンジ (\d{4}-\d{2}-\d{2})$/)?.[1];
   const staleDate=category.textContent.match(/^(\d{4}-\d{2}-\d{2}) の問題$/)?.[1];
-  const shareDate=isDailyResult?dailyDate:challengeDate||staleDate;
+  const shareDate=dailyDate||challengeDate||staleDate;
   if (shareDate && ['swap','balance','circuit','lights','garden','sum','path','sort'].includes(id)) {
     const [result,url]=text.split('\n');
     const shareParams=new URL(url).searchParams;
     const level=shareParams.get('difficulty')||'normal';
     const label={easy:'かんたん',normal:'ふつう',hard:'難関',oni:'鬼',kiwami:'極',legacy:'以前の問題'}[level];
     const number=Math.floor(Date.parse(`${shareDate}T00:00:00Z`)/86400000)+1;
-    text=`${result.replace(shareDate, `${label&&!result.includes(label)?`${label} `:''}#${number} ${shareDate}`)}\n${shareProgressGrid(result)}\n${url}`;
+    text=`${result.replace(shareDate, `${label&&!result.includes(label)?`${label} `:''}#${number} ${shareDate}`)}\n${shareProgressGrid(result)}\n同じ問題に挑戦\n${url}`;
   }
   if (isDailyResult && ['swap','balance','circuit','lights','garden','sum','path','sort'].includes(id)) {
     try {
@@ -3627,7 +3627,14 @@ async function findUntouchedDaily() {
     if (!candidates.length) return null;
     let databases=null;
     if (typeof indexedDB.databases==='function') {
-      try { databases=await indexedDB.databases(); } catch (_) { /* Try opening the existing database instead. */ }
+      let timer;
+      try {
+        databases=await Promise.race([
+          indexedDB.databases(),
+          new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('database listing timeout')),3000)})
+        ]);
+      } catch (_) { /* Try opening the existing database instead. */ }
+      finally { clearTimeout(timer); }
     }
     if (!databases || databases.some(item=>item.name==='kihamda-games-daily')) {
       const keys=await new Promise((resolve,reject)=>{
@@ -3746,8 +3753,11 @@ function updateNextGames() {
     trackGameEvent('game_clear', {mode:isDaily?'daily':category.textContent.startsWith('チャレンジ')?'challenge':'normal'});
     if (isDaily) trackGameEvent('daily_clear');
   }
-  dailyLinks.hidden = tomorrow.hidden = !isDaily;
+  const isChallenge = dailyIndex !== -1 && category.textContent.startsWith('チャレンジ');
+  dailyLinks.hidden = !isDaily && !isChallenge;
+  tomorrow.hidden = !isDaily;
   const lookup=++dailyLookup;
+  if (cleared && isChallenge) setDailyLink(id, '今日のパズルを遊ぶ');
   if (cleared && isDaily) {
     setDailyLink(dailyOrder[(dailyIndex+1)%dailyOrder.length], 'ほかの今日のパズル');
     const lookupDate=todayInTokyo();

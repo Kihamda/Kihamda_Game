@@ -75,10 +75,15 @@ function generatePathPuzzle(year, month, dayOfMonth) {
   let dailyUpdateSequence=0;
   async function readLegacyDailyDatabase() {
     if (typeof indexedDB.databases === 'function') {
+      let timer;
       try {
-        const databases=await indexedDB.databases();
+        const databases=await Promise.race([
+          indexedDB.databases(),
+          new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Database listing timeout')),3000);})
+        ]);
         if (!databases.some(item=>item.name==='kihamda-games-daily')) return {};
       } catch (_) { /* Fall back to opening the database without creating it. */ }
+      finally { clearTimeout(timer); }
     }
     return new Promise((resolve,reject)=>{
       const request=indexedDB.open('kihamda-games-daily');

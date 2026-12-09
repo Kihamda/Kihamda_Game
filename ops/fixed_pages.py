@@ -214,6 +214,18 @@ def fixed_game_script(site, selected=None):
         before, rest = source.split(start, 1)
         _, after = rest.split(end, 1)
         source = before + f'const {game}Five=null;\n' + end + after
+    # Non-daily fixed pages never inspect daily records or offer daily
+    # recommendations, so they do not need the recovery module bundles.
+    if selected == 'non-daily':
+        for name in ('circuitRecoveryModules', 'lightsRecoveryModules',
+                     'gardenRecoveryModules', 'pathRecoveryModules',
+                     'recoveryModules', 'sortRecoveryModules'):
+            marker = f'const {name}'
+            if source.count(marker) != 1:
+                raise ValueError(f'Cannot isolate {name}')
+            start = source.index(marker)
+            end = source.index('})();', start) + len('})();')
+            source = source[:start] + f'const {name}=null;' + source[end:]
     # The selected game retains its own data; recommendation loads missing data
     # from the same immutable release only after a daily clear.
     if selected is not None:
