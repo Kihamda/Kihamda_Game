@@ -91,6 +91,7 @@ const server = http.createServer((req, res) => {
       const p=await browser.newPage({viewport:{width,height:800}});
       const levelRequests=[];
       p.on('request',request=>{if (/\/(garden|sum|path)-levels\.json$/.test(new URL(request.url()).pathname)) levelRequests.push(new URL(request.url()).pathname);});
+      if (width===375) await p.addInitScript(()=>Object.defineProperty(indexedDB,'databases',{value:()=>Promise.reject(new Error('listing unavailable'))}));
       await p.goto(`${origin}/play-sum.html?difficulty=easy`);
       await p.waitForFunction(()=>document.querySelectorAll('#board button').length===6&&!document.querySelector('#restart').disabled);
       assert.deepEqual(levelRequests,[]);
