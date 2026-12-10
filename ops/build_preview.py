@@ -3,7 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import shutil
-from fixed_pages import analytics_page, fixed_home, fixed_info, fixed_pages, fixed_game_script, recovery_bundle, ISOLATED_GAMES, DAILY_DATA_GAMES, OTHER_DAILY_GAMES, social_images
+from fixed_pages import analytics_page, fixed_home, fixed_info, fixed_pages, fixed_game_chunks, recovery_bundle, ISOLATED_GAMES, DAILY_DATA_GAMES, OTHER_DAILY_GAMES, social_images
 
 site = Path('site')
 parser = argparse.ArgumentParser(description=__doc__)
@@ -15,12 +15,18 @@ assets = preview / 'kg-releases' / release
 assets.mkdir(parents=True, exist_ok=True)
 for name in ('style.css', 'catalog.js', 'swap-five.js', 'game.js', 'garden-levels.json', 'sum-levels.json', 'path-levels.json', 'sort-levels.json', 'about.html'):
     shutil.copyfile(site / name, assets / name)
-(assets / 'game-no-shift.js').write_bytes(fixed_game_script(site))
-(assets / 'game-non-daily.js').write_bytes(fixed_game_script(site, 'non-daily'))
-(assets / 'game-daily.js').write_bytes(fixed_game_script(site, 'daily'))
+first, storage, tail, shared = fixed_game_chunks(site)
+(assets / 'game-no-shift.js').write_bytes(first)
+(assets / 'game-no-shift-tail.js').write_bytes(tail)
+(assets / 'game-storage.js').write_bytes(storage)
+(assets / 'game-shared.js').write_bytes(shared)
+for game in ('non-daily', 'daily', *ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
+    chunk, game_storage, tail, game_shared = fixed_game_chunks(site, game)
+    if game_storage != storage or game_shared != shared:
+        raise ValueError(f'Shared runtime differs for {game}')
+    (assets / f'game-{game}.js').write_bytes(chunk)
+    (assets / f'game-{game}-tail.js').write_bytes(tail)
 (assets / 'daily-recovery.js').write_bytes(recovery_bundle(site))
-for game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
-    (assets / f'game-{game}.js').write_bytes(fixed_game_script(site, game))
 measurement_id = os.environ.get('GA4_MEASUREMENT_ID', '')
 (assets / 'game.html').write_text(analytics_page((site / 'game.html').read_text(encoding='utf-8'), measurement_id), encoding='utf-8')
 pages = fixed_pages(site, release, measurement_id)

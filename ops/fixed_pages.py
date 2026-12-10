@@ -234,8 +234,35 @@ def fixed_game_script(site, selected=None):
         before, rest = source.split(start, 1)
         _, after = rest.split(end, 1)
         source = before + f'const {game}Five=null;\n' + end + after
-    # Non-daily fixed pages never inspect daily records or offer daily
-    # recommendations, so they do not need the recovery module bundles.
+    # Fixed pages never enter another game's slide or lights board.
+    if selected == 'non-daily' or selected in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
+        # The shared non-daily script retains slide puzzles for its slide page.
+        unused_data = [] if selected == 'lights' else ['lightsBoards']
+        if selected != 'non-daily':
+            unused_data.append('slideCandidates')
+        for name in unused_data:
+            marker = f'const {name}='
+            if source.count(marker) != 1:
+                raise ValueError(f'Cannot isolate {name}')
+            start = source.index(marker) + len(marker)
+            data, length = json.JSONDecoder().raw_decode(source[start:])
+            if not isinstance(data, dict) or source[start + length:start + length + 1] != ';':
+                raise ValueError(f'Invalid {name} data')
+            source = source[:start] + 'null' + source[start + length:]
+    # Other daily games load sort data only for post-clear recommendations.
+    if selected == 'non-daily' or selected in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
+        marker = 'const sortTrialBoards='
+        if source.count(marker) != 1:
+            raise ValueError('Cannot isolate sort trial data')
+        start = source.index(marker) + len(marker)
+        data, length = json.JSONDecoder().raw_decode(source[start:])
+        if data != json.loads((site / 'sort-levels.json').read_text(encoding='utf-8')):
+            raise ValueError('sort-levels.json does not match sortTrialBoards')
+        if selected != 'sort':
+            source = source[:start] + 'null' + source[start + length:]
+        if selected in (*DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
+            source = source.replace(marker, 'let sortTrialBoards=', 1)
+    # Non-daily pages do not inspect daily records or offer recommendations.
     if selected == 'non-daily' or selected in ISOLATED_GAMES:
         for name in ('circuitRecoveryModules', 'lightsRecoveryModules',
                      'gardenRecoveryModules', 'pathRecoveryModules',
@@ -276,6 +303,17 @@ function loadDailyRecovery() {
   }).catch(error => { dailyRecoveryLoading = null; throw error; });
   return dailyRecoveryLoading;
 }
+let sortDataLoading;
+function loadSortData() {
+  if (sortTrialBoards) return Promise.resolve();
+  sortDataLoading ||= fetch(new URL('sort-levels.json', dailyAssetBase))
+    .then(response => {
+      if (!response.ok) throw Error('sort data unavailable');
+      return response.json();
+    }).then(data => { sortTrialBoards = data; })
+    .catch(error => { sortDataLoading = null; throw error; });
+  return sortDataLoading;
+}
 '''
         if source.count(marker) != 1:
             raise ValueError('Cannot insert recovery loader')
@@ -283,7 +321,9 @@ function loadDailyRecovery() {
         marker = '  try {\n    if (!gardenLevels || !sumLevels || !pathLevels) {'
         if source.count(marker) != 1:
             raise ValueError('Cannot defer recovery loading')
-        source = source.replace(marker, '  try {\n    await loadDailyRecovery();\n    if (!gardenLevels || !sumLevels || !pathLevels) {', 1)
+        source = source.replace(marker, '''  try {
+    await Promise.all([loadDailyRecovery(), loadSortData()]);
+    if (!gardenLevels || !sumLevels || !pathLevels) {''', 1)
     # The selected game retains its own data; recommendation loads missing data
     # from the same immutable release only after a daily clear.
     if selected is not None:
@@ -304,6 +344,21 @@ function loadDailyRecovery() {
                 raise ValueError(f'{data_file.name} does not match {name}')
             source = source[:start] + 'null' + source[start + length:]
     return source.encode('utf-8')
+
+
+def fixed_game_chunks(site, selected=None):
+    """Split fixed scripts at statement boundaries without reordering execution."""
+    script = fixed_game_script(site, selected)
+    storage_start = b'function dailyStorage('
+    storage_end = b'const sortTrialBoards=' if b'const sortTrialBoards=' in script else b'let sortTrialBoards='
+    shared_start = b'function isGameClear(result) {'
+    for marker in (storage_start, storage_end, shared_start):
+        if script.count(marker) != 1:
+            raise ValueError('Cannot split fixed game runtime')
+    first, remainder = script.split(storage_start, 1)
+    storage, remainder = (storage_start + remainder).split(storage_end, 1)
+    game, shared = (storage_end + remainder).split(shared_start, 1)
+    return first, storage, game, shared_start + shared
 
 
 def fixed_pages(site, release, measurement_id=''):
@@ -339,6 +394,13 @@ def fixed_pages(site, release, measurement_id=''):
                   'game-non-daily.js' if game in NON_DAILY_GAMES else
                   'game-no-shift.js')
         page = page.replace(f'/kg-releases/{release}/game.js', f'/kg-releases/{release}/{script}')
+        game_tag = f'<script src="/kg-releases/{release}/{script}" defer></script>'
+        if page.count(game_tag) != 1:
+            raise ValueError('Cannot insert shared fixed game runtime')
+        page = page.replace(game_tag, game_tag + ''.join(
+            f'<script src="/kg-releases/{release}/{name}" defer></script>'
+            for name in ('game-storage.js', script.replace('.js', '-tail.js'), 'game-shared.js')
+        ), 1)
         if game != 'swap':
             page = page.replace(f'<script src="/kg-releases/{release}/swap-five.js" defer></script>', '')
         page = page.replace('href="about.html"', 'href="/site-info.html"')

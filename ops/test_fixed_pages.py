@@ -5,7 +5,7 @@ import struct
 from pathlib import Path
 import tempfile
 import unittest
-from fixed_pages import analytics_page, fixed_home, fixed_pages, fixed_game_script, ISOLATED_GAMES, NON_DAILY_GAMES, DAILY_DATA_GAMES, OTHER_DAILY_GAMES, social_images
+from fixed_pages import analytics_page, fixed_home, fixed_pages, fixed_game_script, fixed_game_chunks, ISOLATED_GAMES, NON_DAILY_GAMES, DAILY_DATA_GAMES, OTHER_DAILY_GAMES, social_images
 
 
 class Parser(HTMLParser):
@@ -34,21 +34,36 @@ class FixedPageTest(unittest.TestCase):
                       'game-non-daily.js' if game in NON_DAILY_GAMES else
                       'game-no-shift.js')
             self.assertIn(f'/{script}'.encode(), page)
+            self.assertIn((f'/{script}" defer></script><script src="/kg-releases/' + 'a' * 40 + '/game-storage.js').encode(), page)
+            self.assertIn(f'/{script[:-3]}-tail.js'.encode(), page)
+            self.assertIn(b'/game-shared.js', page)
             if name == 'play-swap.html':
                 self.assertIn(b'/swap-five.js', page)
             else:
                 self.assertNotIn(b'/swap-five.js', page)
         for selected in (None, *ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES, 'non-daily', 'daily'):
             script = fixed_game_script(site, selected)
+            first, storage, tail, shared = fixed_game_chunks(site, selected)
+            self.assertEqual(first + storage + tail + shared, script)
+            self.assertEqual(storage, fixed_game_chunks(site)[1])
+            self.assertEqual(shared, fixed_game_chunks(site)[3])
             for game in ISOLATED_GAMES:
                 marker = f'const {game}Five='.encode()
                 self.assertIn(marker + (b'(()=>{' if game == selected else b'null;'), script)
             for name in ('gardenLevels', 'sumLevels', 'pathLevels'):
                 self.assertIn(f'{name}='.encode() + (b'{' if selected is None or name == f'{selected}Levels' else b'null'), script)
             if selected == 'non-daily' or selected in ISOLATED_GAMES:
+                self.assertIn(b'const sortTrialBoards=null;', script)
+                self.assertIn(b'const lightsBoards=null;', script)
+                self.assertIn(b'const slideCandidates=' + (b'null;' if selected in ISOLATED_GAMES else b'{'), script)
                 for name in ('circuitRecoveryModules', 'lightsRecoveryModules', 'gardenRecoveryModules',
                              'pathRecoveryModules', 'recoveryModules', 'sortRecoveryModules'):
                     self.assertIn(f'const {name}=null;'.encode(), script)
+            else:
+                daily = selected in (*DAILY_DATA_GAMES, *OTHER_DAILY_GAMES)
+                self.assertIn((b'let sortTrialBoards=' if daily else b'const sortTrialBoards=') + (b'null;' if daily and selected != 'sort' else b'{'), script)
+                self.assertIn(b'const lightsBoards=' + (b'null;' if daily and selected != 'lights' else b'{'), script)
+                self.assertIn(b'const slideCandidates=' + (b'null;' if daily else b'{'), script)
             if selected in ('swap', 'balance'):
                 self.assertIn(b'let recoveryModules=null;', script)
             elif selected in (*DAILY_DATA_GAMES, 'circuit', 'lights', 'sort'):

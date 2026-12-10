@@ -67,10 +67,12 @@ async function solve(page,game,partial=false){
     }
     for(const game of ['swap','balance','circuit','sort'])for(const width of [375,1280]){
       const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
+      const sortDataRequests=[];p.on('request',request=>{if(new URL(request.url()).pathname.endsWith('/sort-levels.json'))sortDataRequests.push(request.url())});
       await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
       await session.addInitScript(()=>localStorage.setItem('kihamda-daily-clear-v1-lights-2026-10-30','1'));
       const url=new URL(gameUrl(origin,game));if(['swap','balance','sort'].includes(game))url.searchParams.set('mode','daily');
       await p.goto(url.toString());await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      if(process.env.SITE_DIR)assert.equal(sortDataRequests.length,0,`${game}: sort data must not be fetched at startup`);
       const cells=p.locator('#board > button');
       if(game==='swap'){
         const goal=await p.evaluate(()=>generateDailySwap('2026-10-30').goal);
@@ -87,6 +89,7 @@ async function solve(page,game,partial=false){
       assert.match(await p.locator('#status').textContent(),/クリア|正解/);
       const expected={swap:'balance',balance:'circuit',circuit:'garden',sort:'swap'}[game],titles={swap:'たし算スワップ',balance:'くらべて順番',circuit:'くるくる回路',garden:'かずの花壇',sort:'いろわけボトル'};
       await p.waitForFunction(expected=>document.querySelector('.next-daily a')?.dataset.game===expected,expected,{timeout:10000});
+      if(process.env.SITE_DIR)assert.equal(sortDataRequests.length,game==='sort'?0:1,`${game}: sort data loads only for recommendation`);
       assert(await p.getByText('日替わりパズルは明日も新しい問題で遊べるよ。').isVisible());assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await p.locator('.next-daily a').click();await p.waitForFunction(title=>document.querySelector('#title')?.textContent.includes(title),titles[expected]);
       await p.goto(origin+'/index.html');await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 2 / 8 クリア'));
@@ -95,15 +98,19 @@ async function solve(page,game,partial=false){
     }
     for(const game of ['garden','lights','sum','path'])for(const width of [375,1280]){
       const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
+      const sortDataRequests=[];p.on('request',request=>{if(new URL(request.url()).pathname.endsWith('/sort-levels.json'))sortDataRequests.push(request.url())});
       await session.addInitScript(game=>{
         const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
         localStorage.setItem(`kihamda-daily-clear-v1-balance-${today}`,'1');
         if(game==='garden')Object.defineProperty(indexedDB,'databases',{value:()=>new Promise(()=>{})});
       },game);
-      await p.goto(gameUrl(origin,game)+(game==='path'?(process.env.SITE_DIR?'?':'&')+'difficulty=easy':''));await solve(p,game);
+      await p.goto(gameUrl(origin,game)+(game==='path'?(process.env.SITE_DIR?'?':'&')+'difficulty=easy':''));
+      if(process.env.SITE_DIR)assert.equal(sortDataRequests.length,0,`${game}: sort data must not be fetched at startup`);
+      await solve(p,game);
       const recommendation=p.locator('.next-daily a');
       const expected={garden:'sum',lights:'garden',sum:'path',path:'sort'}[game];
       await p.waitForFunction(expected=>document.querySelector('.next-daily a')?.dataset.game===expected && document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'),expected,{timeout:10000});
+      if(process.env.SITE_DIR)assert.equal(sortDataRequests.length,1,`${game}: sort data loads only for recommendation`);
       assert.match(await recommendation.textContent(),/おすすめの今日のパズル/);
       assert(await p.getByText('日替わりパズルは明日も新しい問題で遊べるよ。').isVisible());
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -113,6 +120,41 @@ async function solve(page,game,partial=false){
       assert(await p.getByRole('link',{name:{garden:/かずの花壇.*クリア済み/,lights:/ひかりのスイッチ.*クリア済み/,sum:/ぴったり3枚.*クリア済み/,path:/道つなぎ.*クリア済み/}[game]}).isVisible());
       await session.close();console.log(`${width}px: ${game} clear, saved home summary and recommendation passed${game==='garden'?' with stalled database listing':''}`);
     }
+      if(process.env.SITE_DIR){
+        for(const retry of [false,true]){
+          const session=await browser.newContext(),p=await session.newPage();let requests=0;
+          await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+          await p.route('**/sort-levels.json',route=>{requests++;return retry&&requests===1?route.fulfill({status:503,body:'unavailable'}):route.continue()});
+          await p.goto(gameUrl(origin,'path')+'?difficulty=easy');
+          const first=await p.evaluate(()=>Promise.all([findUntouchedDaily(),findUntouchedDaily(),findUntouchedDaily()]));
+          assert.deepEqual(first,retry?[null,null,null]:['sort','sort','sort']);
+          assert.equal(requests,1,'concurrent lookups share one sort data request');
+          if(retry){assert.equal(await p.evaluate(()=>findUntouchedDaily()),'sort');assert.equal(requests,2,'failed sort data request can be retried')}
+          await session.close();console.log(`fixed recommendation: concurrent sort loading${retry?' and retry':''} passed`);
+        }
+        for(const state of ['untouched','progress','cleared','sort-failure','recovery-failure']){
+          const session=await browser.newContext(),p=await session.newPage();
+          await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+          if(state==='progress'||state==='cleared'){
+            await p.goto(gameUrl(origin,'sort')+'?mode=daily');
+            await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+            const bottles=p.locator('#board>button:not(.sort-undo)'),moves=JSON.parse(fs.readFileSync('ops/sort-five-fixtures.json','utf8')).normal;
+            for(const [a,b] of state==='progress'?moves.slice(0,1):moves){await bottles.nth(a).click();await bottles.nth(b).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+            if(state==='cleared')assert.match(await p.locator('#status').textContent(),/クリア/);
+          }
+          if(state.endsWith('-failure'))await p.route(state==='sort-failure'?'**/sort-levels.json':'**/daily-recovery.js',route=>route.fulfill({status:503,body:'unavailable'}));
+          await p.goto(gameUrl(origin,'path')+'?difficulty=easy');await solve(p,'path');
+          if(state.endsWith('-failure')){
+            assert.equal(await p.evaluate(()=>findUntouchedDaily()),null,`${state}: lookup fails safely`);
+            await p.waitForFunction(()=>document.querySelector('.next-daily a')?.textContent.includes('ほかの今日のパズル'));
+            assert.equal(await p.locator('.next-daily a').getAttribute('data-game'),'sort');
+          }else{
+            const expected=state==='cleared'?'swap':'sort';
+            await p.waitForFunction(expected=>document.querySelector('.next-daily a')?.dataset.game===expected&&document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'),expected,{timeout:10000});
+          }
+          await session.close();console.log(`fixed recommendation: sort ${state} passed`);
+        }
+      }
       if(process.env.CHECK_DAILY_RECOMMENDATION_ONLY){await context.close();return}
     }
     if(process.env.CHECK_GENERATED_ANALYTICS){
@@ -213,7 +255,7 @@ async function solve(page,game,partial=false){
       await session.close();
     }
     // Open the copied result in a fresh session on the following day.
-    for(const [game,difficulty] of [['circuit','normal'],['path','easy'],['sum','easy'],...['easy','normal','hard','oni','kiwami'].map(mode=>['sort',mode])]){
+    for(const [game,difficulty] of [['circuit','normal'],['path','easy'],...['easy','normal','hard','oni','kiwami'].map(mode=>['sum',mode]),...['easy','normal','hard','oni','kiwami'].map(mode=>['sort',mode])]){
       const sender=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await sender.newPage();
       await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
       const url=new URL(gameUrl(origin,game));
@@ -233,8 +275,17 @@ async function solve(page,game,partial=false){
         const steps=await p.evaluate(()=>{const puzzle=generateFivePath('easy','2026-10-30'),size=puzzle.size;function solve(steps){const state=validPathSteps(puzzle,steps);if(!state)return null;const last=state.trail.at(-1);if(last===puzzle.goal)return steps;for(const next of [last-size,last+size,...(last%size?[last-1]:[]),...(last%size<size-1?[last+1]:[])]){if(next<0||next>=size*size)continue;const result=solve([...steps,[next]]);if(result)return result}return null}return solve([])});
         assert(steps);for(const [i] of steps){await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       }else if(game==='sum'){
-        const solution=await p.evaluate(()=>{const {values,target}=generateFiveSum('easy','2026-10-30');for(let a=0;a<values.length;a++)for(let b=a+1;b<values.length;b++)for(let c=b+1;c<values.length;c++)if(values[a]+values[b]+values[c]===target)return [a,b,c]});
-        assert(solution);for(const i of solution){await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+        const puzzle=await p.evaluate(mode=>generateFiveSum(mode,'2026-10-30'),difficulty);
+        const day=Math.floor(Date.UTC(2026,9,30)/86400000),index=(day+7*Math.floor(day/100))%100;
+        let groups;
+        if(difficulty==='normal'){
+          const {values,target}=puzzle;
+          for(let a=0;a<values.length&&!groups;a++)for(let b=a+1;b<values.length&&!groups;b++)for(let c=b+1;c<values.length;c++)if(values[a]+values[b]+values[c]===target){groups=[[values[a],values[b],values[c]]];break}
+        }else{
+          const solution=JSON.parse(fs.readFileSync('ops/sum-five-fixtures.json','utf8'))[difficulty][index].solution;
+          groups=Array.isArray(solution[0])?solution:[solution];
+        }
+        assert(groups);for(let g=0;g<groups.length;g++){if(g)await p.locator('.sum-groups button').nth(g).click();for(const value of groups[g]){await cells.nth(puzzle.values.indexOf(value)).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}}
       }else{
         const buttons=p.locator('#board>button:not(.sort-undo)'),moves=JSON.parse(fs.readFileSync('ops/sort-five-fixtures.json','utf8'))[difficulty];
         for(const [a,b] of moves){await buttons.nth(a).click();await buttons.nth(b).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
@@ -675,7 +726,7 @@ async function solve(page,game,partial=false){
     }
     const bottle=await browser.newContext();
     await bottle.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args)});
-    await bottle.route(/\/game(?:-no-shift|-daily|-sort)?\.js(?:\?.*)?$/,async route=>{
+    await bottle.route(process.env.SITE_DIR ? /\/game-sort-tail\.js(?:\?.*)?$/ : /\/game\.js(?:\?.*)?$/,async route=>{
       const response=await route.fetch(),source=await response.text();
       const marker='function generateTrialSortPuzzle(mode,date){';
       assert(source.includes(marker));

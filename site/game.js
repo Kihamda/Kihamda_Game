@@ -1838,6 +1838,11 @@ const shuffle = values => { const a = [...values]; for (let i = a.length - 1; i 
 let sumDifficulty=['easy','hard','oni','kiwami'].includes(params.get('difficulty'))?params.get('difficulty'):'normal';
 const sumRequested=params.get('difficulty'),sumVersion=params.get('version'),sumDate=params.get('date');
 const sumDateMs=Date.parse(`${sumDate}T00:00:00Z`);
+function todayInTokyo() {
+  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  const part=type=>parts.find(item=>item.type===type).value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
 const swapDate=sumDate,invalidSwapDate=swapDate!==null&&(params.get('mode')!=='daily'||!/^\d{4}-\d{2}-\d{2}$/.test(swapDate)||!Number.isFinite(sumDateMs)||new Date(sumDateMs).toISOString().slice(0,10)!==swapDate||swapDate<'1970-01-01'||swapDate>todayInTokyo()||!swapLevels.includes(swapRequested)||swapVersion!=='1');
 const balanceDate=sumDate,invalidBalanceDate=balanceDate!==null&&(params.get('mode')!=='daily'||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(balanceDate)||!Number.isFinite(sumDateMs)||new Date(sumDateMs).toISOString().slice(0,10)!==balanceDate||balanceDate<'1970-01-01'||balanceDate>todayInTokyo()||!balanceLevels.includes(balanceRequested)||balanceVersion!=='1');
 const circuitDate=sumDate;
@@ -3218,11 +3223,6 @@ function recoverDailyConflict() {
 let activeDailyDate=null, dailyTimer=null, isStaleDaily=false;
 const restart=document.querySelector('#restart');
 restart.addEventListener('click', () => { analyticsStarted=false;analyticsCleared=false; }, true);
-function todayInTokyo() {
-  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
-  const part=type=>parts.find(item=>item.type===type).value;
-  return `${part('year')}-${part('month')}-${part('day')}`;
-}
 function refreshDailyDate() {
   if(!activeDailyDate)return;
   const stale=activeDailyDate!==todayInTokyo();
