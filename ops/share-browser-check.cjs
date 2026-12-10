@@ -675,7 +675,7 @@ async function solve(page,game,partial=false){
     }
     const bottle=await browser.newContext();
     await bottle.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args)});
-    await bottle.route(/\/game(?:-no-shift|-daily)?\.js(?:\?.*)?$/,async route=>{
+    await bottle.route(/\/game(?:-no-shift|-daily|-sort)?\.js(?:\?.*)?$/,async route=>{
       const response=await route.fetch(),source=await response.text();
       const marker='function generateTrialSortPuzzle(mode,date){';
       assert(source.includes(marker));
