@@ -507,7 +507,10 @@ function generatePathPuzzle(year, month, dayOfMonth) {
       const text=`今日 ${cleared.size} / 8 クリア　連続クリア ${streak}日`;
       if(summary.textContent!==text) summary.textContent=text;
       summary.hidden=note.hidden=false;
-    } catch (_) { summary.hidden=note.hidden=true; }
+    } catch (_) {
+      links.forEach(link=>link.querySelector('.daily-badge')?.remove());
+      summary.hidden=note.hidden=true;
+    }
   }
   let gardenLevelsPromise, sumLevelsPromise, pathLevelsPromise, sortLevelsPromise, swapEnginePromise;
   async function refreshDailySummary() {

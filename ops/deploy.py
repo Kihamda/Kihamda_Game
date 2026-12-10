@@ -7,7 +7,7 @@ import os
 import re
 import ssl
 import time
-from fixed_pages import analytics_page, fixed_home, fixed_info, fixed_pages, fixed_game_script, ISOLATED_GAMES, DAILY_DATA_GAMES, social_images
+from fixed_pages import analytics_page, fixed_home, fixed_info, fixed_pages, fixed_game_script, recovery_bundle, ISOLATED_GAMES, DAILY_DATA_GAMES, OTHER_DAILY_GAMES, social_images
 from promote import promote
 
 commit = os.environ['GITHUB_SHA']
@@ -19,7 +19,8 @@ files = {name: (source / name).read_bytes() for name in ('game.html', 'catalog.j
 files['game-no-shift.js'] = fixed_game_script(source)
 files['game-non-daily.js'] = fixed_game_script(source, 'non-daily')
 files['game-daily.js'] = fixed_game_script(source, 'daily')
-for game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES):
+files['daily-recovery.js'] = recovery_bundle(source)
+for game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
     files[f'game-{game}.js'] = fixed_game_script(source, game)
 measurement_id = os.environ.get('GA4_MEASUREMENT_ID', '')
 files['game.html'] = analytics_page(files['game.html'].decode('utf-8'), measurement_id).encode('utf-8')

@@ -1963,7 +1963,7 @@ function offerCopy(text) {
   shareResult.hidden=typeof navigator.share!=='function';
   shareX.href=`https://twitter.com/intent/tweet?${new URLSearchParams({text})}`;
   let copyAttempt = 0;
-  const copyHandler = async () => {
+  const copyHandler = async (event, focusAtStart = document.activeElement) => {
     const generation = runGeneration, attempt = ++copyAttempt, startedDate = todayInTokyo();
     let message;
     try { await navigator.clipboard.writeText(text); message = '結果をコピーしたよ'; }
@@ -1976,14 +1976,15 @@ function offerCopy(text) {
       const wrapper=document.createElement('div'),label=document.createElement('label'),manual=document.createElement('textarea');
       wrapper.id='manual-copy';label.htmlFor='manual-copy-text';label.textContent='下の文章を選んでコピーしてね';
       manual.id='manual-copy-text';manual.readOnly=true;manual.rows=5;manual.value=text;
-      wrapper.append(label,manual);copyFeedback.after(wrapper);manual.focus();manual.select();
+      wrapper.append(label,manual);copyFeedback.after(wrapper);
+      if (document.activeElement === focusAtStart) { manual.focus(); manual.select(); }
     }
   };
   copyResult.onclick = copyHandler;
   shareResult.onclick=async()=>{
-    const generation=runGeneration, attempt=++copyAttempt, startedDate=todayInTokyo();
+    const generation=runGeneration, attempt=++copyAttempt, startedDate=todayInTokyo(), focusAtStart=document.activeElement;
     try { await navigator.share({text}); }
-    catch (error) { if(error.name!=='AbortError' && generation===runGeneration && attempt===copyAttempt && copyResult.onclick===copyHandler && !copyResult.hidden && (!['path','sum'].includes(id) || activeDailyDate===null || startedDate===todayInTokyo())) await copyHandler(); }
+    catch (error) { if(error.name!=='AbortError' && generation===runGeneration && attempt===copyAttempt && copyResult.onclick===copyHandler && !copyResult.hidden && (!['path','sum'].includes(id) || activeDailyDate===null || startedDate===todayInTokyo())) await copyHandler(null, focusAtStart); }
   };
 }
 // Keep the newest day and one earlier day without letting an old tab replace newer progress.
@@ -3567,11 +3568,10 @@ async function findUntouchedDaily() {
     if (candidates.includes('swap') && typeof swapFive === 'undefined' &&
         Array.from({length:localStorage.length}, (_,i)=>localStorage.key(i)).some(key=>
           /^kihamda-swap-v1-(easy|normal|hard|oni|kiwami)-daily(?:-previous)?$/.test(key))) {
-      const gameScript=[...document.querySelectorAll('script[src]')].find(script=>/\/game(?:-no-shift|-daily|-garden|-sum|-path|-three|-number|-mirror|-series|-shift)?\.js$/.test(new URL(script.src).pathname));
-      if (!gameScript) throw Error('swap model path unavailable');
+      if (!dailyAssetBase) throw Error('swap model path unavailable');
       swapModelLoading ||= new Promise((resolve,reject)=>{
         const script=document.createElement('script');
-        script.src=new URL('swap-five.js',gameScript.src).href;
+        script.src=new URL('swap-five.js',dailyAssetBase).href;
         script.onload=resolve; script.onerror=()=>reject(Error('swap model unavailable'));
         document.head.append(script);
       }).catch(error=>{swapModelLoading=null;throw error});

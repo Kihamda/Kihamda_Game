@@ -35,7 +35,36 @@ async function solve(page,game,partial=false){
   await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
   try{
     const origin=`http://127.0.0.1:${server.address().port}`,context=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),page=await context.newPage();
+    if(!process.env.CHECK_GENERATED_ANALYTICS&&!process.env.CHECK_DAILY_RECOMMENDATION_ONLY){
+      for(const difficulty of ['easy','normal','hard','oni','kiwami']){
+        const sender=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await sender.newPage();
+        await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+        const url=new URL(gameUrl(origin,'path'));url.searchParams.set('difficulty',difficulty);
+        await p.goto(url.toString());await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+        const board=q=>q.locator('#board').evaluate(el=>({text:el.textContent,buttons:[...el.querySelectorAll('button')].map(b=>[b.textContent,b.className,b.getAttribute('aria-label')])}));
+        const day=Math.floor(Date.UTC(2026,9,30)/86400000),levels=JSON.parse(fs.readFileSync('ops/path-five-fixtures.json','utf8'));
+        const original=await board(p),puzzle=difficulty==='normal'?await p.evaluate(()=>generatePathPuzzle(2026,10,30)):levels[difficulty][(day+7*Math.floor(day/levels[difficulty].length))%levels[difficulty].length];
+        async function finish(q){for(let i=1;i<puzzle.solution.length;i++){const next=puzzle.solution[i];await q.locator('#board button').nth(next).click();await q.waitForFunction(()=>!document.querySelector('#restart').disabled);if(puzzle.portal?.includes(next))i++}assert.match(await q.locator('#status').textContent(),/^クリア/)}
+        await finish(p);await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});
+        const shared=new URL((await p.evaluate(()=>navigator.clipboard.readText())).split('\n').at(-1));
+        assert.equal(shared.searchParams.get('difficulty'),difficulty);assert.equal(shared.searchParams.get('version'),'2');assert.equal(shared.searchParams.get('date'),'2026-10-30');
+        const recipient=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),q=await recipient.newPage();await q.clock.install({time:new Date('2026-10-31T03:00:00Z')});
+        const local=new URL(gameUrl(origin,'path'));for(const [key,value] of shared.searchParams)local.searchParams.set(key,value);
+        await q.goto(local.toString());await q.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+        assert.equal(await q.locator('#category').textContent(),'チャレンジ 2026-10-30');assert.deepEqual(await board(q),original,`${difficulty}: shared board`);
+        await finish(q);await q.locator('#copy-result').click();await q.locator('#copy-feedback').waitFor({state:'visible'});assert.equal((await q.evaluate(()=>navigator.clipboard.readText())).split('\n').at(-1),shared.toString());
+        await recipient.close();await sender.close();console.log(`path ${difficulty}: shared board, clear and reshare passed`);
+      }
+      if(process.env.CHECK_PATH_SHARE_LEVELS){await context.close();return}
+    }
     if(!process.env.CHECK_GENERATED_ANALYTICS){
+    for(const width of [375,1280]){
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.goto(origin+(process.env.SITE_DIR?'/site-info.html':'/about.html'));
+      assert(await p.getByText('共有リンクから開く「チャレンジ」の途中経過は保存されず、ページを閉じると消えます。',{exact:false}).isVisible());
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.close();
+    }
     for(const game of ['swap','balance','circuit','sort'])for(const width of [375,1280]){
       const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
       await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
@@ -299,6 +328,23 @@ async function solve(page,game,partial=false){
     assert((await fallbackText.inputValue()).includes('https://game.kihamda.net/play-garden.html'));
     assert(await fallbackText.evaluate(el=>document.activeElement===el&&el.selectionStart===0&&el.selectionEnd===el.value.length));
     await shareDenied.close();
+    const movedFocus=await browser.newContext();
+    await movedFocus.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>new Promise((resolve,reject)=>{window.failCopy=reject})}}));
+    const focusPage=await movedFocus.newPage();await focusPage.goto(gameUrl(origin,'garden'));await solve(focusPage,'garden');
+    await focusPage.locator('#copy-result').focus();await focusPage.keyboard.press('Enter');await focusPage.locator('#restart').focus();
+    await focusPage.evaluate(()=>window.failCopy(new Error('denied')));
+    const focusManual=focusPage.getByRole('textbox',{name:'下の文章を選んでコピーしてね'});await focusManual.waitFor({state:'visible'});
+    assert(await focusPage.locator('#restart').evaluate(el=>document.activeElement===el),'a delayed copy failure must not steal focus');
+    assert((await focusManual.inputValue()).includes('https://game.kihamda.net/play-garden.html'));
+    await movedFocus.close();
+    const movedShareFocus=await browser.newContext();
+    await movedShareFocus.addInitScript(()=>{Object.defineProperty(navigator,'share',{value:()=>new Promise((resolve,reject)=>{window.failShare=reject})});Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('denied')}}})});
+    const shareFocusPage=await movedShareFocus.newPage();await shareFocusPage.goto(gameUrl(origin,'garden'));await solve(shareFocusPage,'garden');
+    await shareFocusPage.locator('#share-result').focus();await shareFocusPage.keyboard.press('Enter');await shareFocusPage.locator('#restart').focus();
+    await shareFocusPage.evaluate(()=>window.failShare(new Error('share failed')));
+    await shareFocusPage.getByRole('textbox',{name:'下の文章を選んでコピーしてね'}).waitFor({state:'visible'});
+    assert(await shareFocusPage.locator('#restart').evaluate(el=>document.activeElement===el),'a delayed share failure must not steal focus');
+    await movedShareFocus.close();
     const delayedShare=await browser.newContext();
     await delayedShare.addInitScript(()=>{let copies=0;Object.defineProperty(navigator,'share',{value:()=>new Promise((resolve,reject)=>{window.failShare=reject})});Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>++copies===1?Promise.resolve():Promise.reject(new Error('unexpected fallback'))}})});
     const delayedPage=await delayedShare.newPage();await delayedPage.goto(gameUrl(origin,'garden'));await solve(delayedPage,'garden');

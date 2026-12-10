@@ -197,12 +197,32 @@ ISOLATED_GAMES = ('three', 'number', 'mirror', 'series', 'shift')
 NON_DAILY_GAMES = ('code', 'recall', 'timing', 'memory', 'order', 'dodge', 'slide')
 DAILY_DATA_GAMES = ('garden', 'sum', 'path')
 OTHER_DAILY_GAMES = ('swap', 'balance', 'circuit', 'lights', 'sort')
+RECOVERY_GAMES = ('circuit', 'lights', 'garden', 'path', 'sort')
+
+
+def recovery_bundle(site):
+    source = (site / 'game.js').read_text(encoding='utf-8')
+    parts = []
+    for game in RECOVERY_GAMES:
+        marker = f'const {game}RecoveryModules='
+        if source.count(marker) != 1:
+            raise ValueError(f'Cannot extract {game} recovery module')
+        start = source.index(marker) + len(marker)
+        end = source.index('})();', start) + len('})()')
+        parts.append(f'{game}RecoveryModules ||= ' + source[start:end] + ';')
+    marker = 'const recoveryModules = '
+    if source.count(marker) != 1:
+        raise ValueError('Cannot extract sum recovery module')
+    start = source.index(marker) + len(marker)
+    end = source.index('})();', start) + len('})()')
+    parts.append('recoveryModules ||= ' + source[start:end] + ';')
+    return '\n'.join(parts).encode('utf-8')
 
 
 def fixed_game_script(site, selected=None):
     """Keep only the isolated model selected by a fixed game page."""
     source = (site / 'game.js').read_text(encoding='utf-8')
-    if selected is not None and selected not in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, 'non-daily', 'daily'):
+    if selected is not None and selected not in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES, 'non-daily', 'daily'):
         raise ValueError('Unknown isolated game')
     for game in ISOLATED_GAMES:
         if game == selected:
@@ -216,7 +236,7 @@ def fixed_game_script(site, selected=None):
         source = before + f'const {game}Five=null;\n' + end + after
     # Non-daily fixed pages never inspect daily records or offer daily
     # recommendations, so they do not need the recovery module bundles.
-    if selected == 'non-daily':
+    if selected == 'non-daily' or selected in ISOLATED_GAMES:
         for name in ('circuitRecoveryModules', 'lightsRecoveryModules',
                      'gardenRecoveryModules', 'pathRecoveryModules',
                      'recoveryModules', 'sortRecoveryModules'):
@@ -226,6 +246,44 @@ def fixed_game_script(site, selected=None):
             start = source.index(marker)
             end = source.index('})();', start) + len('})();')
             source = source[:start] + f'const {name}=null;' + source[end:]
+    elif selected in (*DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
+        if selected in ('swap', 'balance'):
+            marker = 'const recoveryModules = '
+            if source.count(marker) != 1:
+                raise ValueError('Cannot isolate sum recovery module')
+            start = source.index(marker)
+            end = source.index('})();', start) + len('})();')
+            source = source[:start] + 'let recoveryModules=null;' + source[end:]
+        for game in RECOVERY_GAMES:
+            marker = f'const {game}RecoveryModules='
+            if source.count(marker) != 1:
+                raise ValueError(f'Cannot isolate {game} recovery module')
+            if game == selected:
+                source = source.replace(marker, f'let {game}RecoveryModules=', 1)
+            else:
+                start = source.index(marker)
+                end = source.index('})();', start) + len('})();')
+                source = source[:start] + f'let {game}RecoveryModules=null;' + source[end:]
+        marker = 'async function findUntouchedDaily() {'
+        loader = '''let dailyRecoveryLoading;
+function loadDailyRecovery() {
+  dailyRecoveryLoading ||= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = new URL('daily-recovery.js', dailyAssetBase);
+    script.onload = () => { script.remove(); resolve(); };
+    script.onerror = () => { script.remove(); reject(Error('daily recovery unavailable')); };
+    document.head.append(script);
+  }).catch(error => { dailyRecoveryLoading = null; throw error; });
+  return dailyRecoveryLoading;
+}
+'''
+        if source.count(marker) != 1:
+            raise ValueError('Cannot insert recovery loader')
+        source = source.replace(marker, loader + marker, 1)
+        marker = '  try {\n    if (!gardenLevels || !sumLevels || !pathLevels) {'
+        if source.count(marker) != 1:
+            raise ValueError('Cannot defer recovery loading')
+        source = source.replace(marker, '  try {\n    await loadDailyRecovery();\n    if (!gardenLevels || !sumLevels || !pathLevels) {', 1)
     # The selected game retains its own data; recommendation loads missing data
     # from the same immutable release only after a daily clear.
     if selected is not None:
@@ -277,9 +335,9 @@ def fixed_pages(site, release, measurement_id=''):
                             f'<p id="instructions">{instructions}</p><noscript><p>このゲームはJavaScriptを使います。</p></noscript>')
         for name in ('style.css', 'catalog.js', 'swap-five.js', 'game.js'):
             page = page.replace(f'"{name}"', f'"/kg-releases/{release}/{name}"')
-        script = (f'game-{game}.js' if game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES) else
+        script = (f'game-{game}.js' if game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES) else
                   'game-non-daily.js' if game in NON_DAILY_GAMES else
-                  'game-daily.js' if game in OTHER_DAILY_GAMES else 'game-no-shift.js')
+                  'game-no-shift.js')
         page = page.replace(f'/kg-releases/{release}/game.js', f'/kg-releases/{release}/{script}')
         if game != 'swap':
             page = page.replace(f'<script src="/kg-releases/{release}/swap-five.js" defer></script>', '')

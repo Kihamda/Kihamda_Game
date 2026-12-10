@@ -34,6 +34,22 @@ const server = http.createServer((req, res) => {
       await p.keyboard.press('Enter'); await p.waitForURL(/play-swap\.html/);
       await p.close();
     }
+    // Losing storage access must not leave an obsolete clear badge on a focused link.
+    {
+      const p=await browser.newPage();
+      await p.goto(`${origin}/index.html`);
+      await p.evaluate(()=>localStorage.setItem(`kihamda-daily-clear-v1-swap-${new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}`,'1'));
+      await p.reload();await p.waitForFunction(()=>document.querySelector('.daily-badge'));
+      const link=p.locator('.daily-link').first();await link.focus();
+      await p.evaluate(()=>{window.savedStorage=localStorage;window.storageDescriptor=Object.getOwnPropertyDescriptor(window,'localStorage');Object.defineProperty(window,'localStorage',{configurable:true,get(){throw Error('denied')}});window.dispatchEvent(new Event('storage'));});
+      await p.waitForFunction(()=>document.querySelector('.daily-summary').hidden && !document.querySelector('.daily-badge'));
+      assert(await link.evaluate(el=>el===document.activeElement));
+      await p.evaluate(()=>{Object.defineProperty(window,'localStorage',window.storageDescriptor);window.dispatchEvent(new Event('storage'));});
+      await p.waitForFunction(()=>!document.querySelector('.daily-summary').hidden && document.querySelector('.daily-badge'));
+      assert.equal(await p.evaluate(()=>window.savedStorage.length),1);
+      assert(await link.evaluate(el=>el===document.activeElement));
+      await p.close();
+    }
     // Read existing IndexedDB records even when the database-listing API is unavailable.
     {
       const p=await browser.newPage();
@@ -89,12 +105,13 @@ const server = http.createServer((req, res) => {
     // Complete a daily puzzle through the board and verify the resulting navigation and home count.
     for (const width of [375,1280]) {
       const p=await browser.newPage({viewport:{width,height:800}});
-      const levelRequests=[];
-      p.on('request',request=>{if (/\/(garden|sum|path)-levels\.json$/.test(new URL(request.url()).pathname)) levelRequests.push(new URL(request.url()).pathname);});
+      const levelRequests=[], recoveryRequests=[];
+      p.on('request',request=>{const pathname=new URL(request.url()).pathname;if (/\/(garden|sum|path)-levels\.json$/.test(pathname)) levelRequests.push(pathname);if (pathname.endsWith('/daily-recovery.js')) recoveryRequests.push(pathname);});
       if (width===375) await p.addInitScript(()=>Object.defineProperty(indexedDB,'databases',{value:()=>Promise.reject(new Error('listing unavailable'))}));
       await p.goto(`${origin}/play-sum.html?difficulty=easy`);
       await p.waitForFunction(()=>document.querySelectorAll('#board button').length===6&&!document.querySelector('#restart').disabled);
       assert.deepEqual(levelRequests,[]);
+      assert.deepEqual(recoveryRequests,[]);
       const selection=await p.evaluate(()=>{const {values,target}=generateFiveSum('easy',todayInTokyo());for(let a=0;a<values.length;a++)for(let b=a+1;b<values.length;b++)for(let c=b+1;c<values.length;c++)if(values[a]+values[b]+values[c]===target)return [a,b,c];return null});
       assert(selection);
       await p.locator('#board button').nth(selection[0]).click();
@@ -103,11 +120,13 @@ const server = http.createServer((req, res) => {
       await p.waitForFunction(()=>document.querySelectorAll('#board button').length===6&&!document.querySelector('#restart').disabled);
       assert.equal(await p.locator('#board button').nth(selection[0]).getAttribute('aria-pressed'),'true');
       assert.deepEqual(levelRequests,[]);
+      assert.deepEqual(recoveryRequests,[]);
       for(const index of selection.slice(1)){await p.locator('#board button').nth(index).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
       await p.waitForFunction(()=>localStorage.getItem(`kihamda-daily-clear-v1-sum-${todayInTokyo()}`)==='1');
       await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
       assert.deepEqual(levelRequests.map(name=>name.split('/').pop()).sort(),['garden-levels.json','path-levels.json']);
+      assert.equal(recoveryRequests.length,1);
       assert.equal(await p.locator('.next-daily a').getAttribute('href'),'play-path.html');
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       assert((await p.locator('.next-games p').textContent()).includes('明日'));
@@ -118,6 +137,17 @@ const server = http.createServer((req, res) => {
       await p.goto(`${origin}/index.html`);
       await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
       assert.equal(await p.locator('.daily-link').nth(5).locator('.daily-badge').count(),1);
+      await p.close();
+    }
+    // A temporary failure to load recommendation validators must allow a retry.
+    {
+      const p=await browser.newPage();
+      await p.route('**/daily-recovery.js',route=>route.abort());
+      await p.goto(`${origin}/play-sort.html`);
+      await p.waitForFunction(()=>document.querySelectorAll('#board button').length>0);
+      assert.equal(await p.evaluate(()=>findUntouchedDaily()),null);
+      await p.unroute('**/daily-recovery.js');
+      assert.equal(await p.evaluate(()=>findUntouchedDaily()),'swap');
       await p.close();
     }
     // Solve today's garden through the board, then check the recommendation and home summary.
@@ -191,10 +221,13 @@ const server = http.createServer((req, res) => {
     // Complete the other four daily games through their real controls.
     for (const width of [375,1280]) for (const [game,next,index,legacy] of [['swap','balance',0],['balance','circuit',1],['circuit','lights',2,true],['circuit','lights',2,false],['lights','garden',3]]) {
       const p=await browser.newPage({viewport:{width,height:800}});
+      const recoveryRequests=[];
+      p.on('request',request=>{if(new URL(request.url()).pathname.endsWith('/daily-recovery.js')) recoveryRequests.push(request.url());});
       await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
       const query=legacy?'?difficulty=legacy&version=1':'?mode=daily';
       await p.goto(`${origin}/play-${game}.html${query}`);
       await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      assert.equal(recoveryRequests.length,0);
       if(game==='swap') {
         const goal=await p.evaluate(()=>generateDailySwap('2026-10-30').goal),cells=p.locator('#board > button');
         for(let i=0;i<9;i++){const values=(await cells.allTextContents()).map(Number);if(values[i]!==goal[i]){await cells.nth(i).click();await cells.nth(values.indexOf(goal[i])).click();if((await p.locator('#status').textContent()).startsWith('クリア'))break}}
@@ -213,6 +246,7 @@ const server = http.createServer((req, res) => {
       await p.waitForFunction(game=>localStorage.getItem(`kihamda-daily-clear-v1-${game}-2026-10-30`)==='1',game);
       if(game==='circuit'&&!legacy){await p.reload();await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));}
       await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
+      if(game==='swap'||game==='balance') assert.equal(recoveryRequests.length,1);
       assert.equal(await p.locator('.next-daily a').getAttribute('href'),`play-${next}.html${['balance','lights'].includes(next)?'?mode=daily':''}`);
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await p.locator('.next-daily a').click();await p.waitForFunction(next=>new URL(location.href).pathname.includes(`play-${next}.html`) ,next);
@@ -300,7 +334,8 @@ const server = http.createServer((req, res) => {
       await p.goto(`${origin}/play-swap.html?mode=daily`);
       const normal=await p.evaluate(()=>generateDailySwap('2026-10-30'));
       fixtures.normal={partial:JSON.stringify({date:'2026-10-30',values:normal.values,moves:0}),cleared:JSON.stringify({date:'2026-10-30',values:normal.goal,moves:3}),corrupt:JSON.stringify({date:'2026-10-30',values:Array(9).fill(1),moves:3})};
-      for (const route of ['play-sort.html','play-three.html','play-number.html','play-mirror.html','play-series.html','play-shift.html']) {
+      // Only daily games invoke the daily recommendation after a clear.
+      for (const route of ['play-sort.html']) {
         await p.goto(`${origin}/index.html`);await p.evaluate(()=>localStorage.clear());
         const requests=[];const observe=request=>{if(request.url().includes('/swap-five.js'))requests.push(request.url())};
         p.on('request',observe);
@@ -757,6 +792,7 @@ const server = http.createServer((req, res) => {
       await page.getByRole('button',{name:'ふたり',exact:true}).click();
       for (const i of [0,3,1,4,2]) await page.locator('#board button').nth(i).click();
       assert.equal(await page.locator('#status').textContent(),'○の勝ち！');
+      assert(await page.locator('.next-daily').isHidden());
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.evaluate(() => localStorage.removeItem('kihamda-number-v1-easy'));
       await page.goto(`${origin}/play-number.html`);

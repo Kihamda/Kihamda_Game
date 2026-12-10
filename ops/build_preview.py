@@ -3,7 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import shutil
-from fixed_pages import analytics_page, fixed_home, fixed_info, fixed_pages, fixed_game_script, ISOLATED_GAMES, DAILY_DATA_GAMES, social_images
+from fixed_pages import analytics_page, fixed_home, fixed_info, fixed_pages, fixed_game_script, recovery_bundle, ISOLATED_GAMES, DAILY_DATA_GAMES, OTHER_DAILY_GAMES, social_images
 
 site = Path('site')
 parser = argparse.ArgumentParser(description=__doc__)
@@ -18,7 +18,8 @@ for name in ('style.css', 'catalog.js', 'swap-five.js', 'game.js', 'garden-level
 (assets / 'game-no-shift.js').write_bytes(fixed_game_script(site))
 (assets / 'game-non-daily.js').write_bytes(fixed_game_script(site, 'non-daily'))
 (assets / 'game-daily.js').write_bytes(fixed_game_script(site, 'daily'))
-for game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES):
+(assets / 'daily-recovery.js').write_bytes(recovery_bundle(site))
+for game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
     (assets / f'game-{game}.js').write_bytes(fixed_game_script(site, game))
 measurement_id = os.environ.get('GA4_MEASUREMENT_ID', '')
 (assets / 'game.html').write_text(analytics_page((site / 'game.html').read_text(encoding='utf-8'), measurement_id), encoding='utf-8')

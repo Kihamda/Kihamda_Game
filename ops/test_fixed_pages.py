@@ -30,25 +30,29 @@ class FixedPageTest(unittest.TestCase):
         pages = fixed_pages(site, 'a' * 40)
         for name, page in pages.items():
             game = name[5:-5]
-            script = (f'game-{game}.js' if game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES) else
+            script = (f'game-{game}.js' if game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES) else
                       'game-non-daily.js' if game in NON_DAILY_GAMES else
-                      'game-daily.js' if game in OTHER_DAILY_GAMES else 'game-no-shift.js')
+                      'game-no-shift.js')
             self.assertIn(f'/{script}'.encode(), page)
             if name == 'play-swap.html':
                 self.assertIn(b'/swap-five.js', page)
             else:
                 self.assertNotIn(b'/swap-five.js', page)
-        for selected in (None, *ISOLATED_GAMES, *DAILY_DATA_GAMES, 'non-daily', 'daily'):
+        for selected in (None, *ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES, 'non-daily', 'daily'):
             script = fixed_game_script(site, selected)
             for game in ISOLATED_GAMES:
                 marker = f'const {game}Five='.encode()
                 self.assertIn(marker + (b'(()=>{' if game == selected else b'null;'), script)
             for name in ('gardenLevels', 'sumLevels', 'pathLevels'):
                 self.assertIn(f'{name}='.encode() + (b'{' if selected is None or name == f'{selected}Levels' else b'null'), script)
-            if selected == 'non-daily':
+            if selected == 'non-daily' or selected in ISOLATED_GAMES:
                 for name in ('circuitRecoveryModules', 'lightsRecoveryModules', 'gardenRecoveryModules',
                              'pathRecoveryModules', 'recoveryModules', 'sortRecoveryModules'):
                     self.assertIn(f'const {name}=null;'.encode(), script)
+            if selected in ('swap', 'balance'):
+                self.assertIn(b'let recoveryModules=null;', script)
+            elif selected in (*DAILY_DATA_GAMES, 'circuit', 'lights', 'sort'):
+                self.assertIn(b'const recoveryModules = ', script)
             self.assertLess(len(script), (site / 'game.js').stat().st_size - 20000)
 
     def test_analytics_is_opt_in_and_validated_on_all_game_entries(self):
