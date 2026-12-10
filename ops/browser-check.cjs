@@ -45,6 +45,22 @@ const server = http.createServer((req, res) => {
       await p.keyboard.press('Enter'); await p.waitForURL(/game\.html\?game=swap/);
       await p.close();
     }
+    // Losing storage access must not leave an obsolete clear badge on a focused link.
+    {
+      const p=await browser.newPage();
+      await p.goto(origin);
+      await p.evaluate(()=>localStorage.setItem(`kihamda-daily-clear-v1-swap-${new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}`,'1'));
+      await p.reload();await p.waitForFunction(()=>document.querySelector('.daily-badge'));
+      const link=p.locator('.daily-link').first();await link.focus();
+      await p.evaluate(()=>{window.savedStorage=localStorage;window.storageDescriptor=Object.getOwnPropertyDescriptor(window,'localStorage');Object.defineProperty(window,'localStorage',{configurable:true,get(){throw Error('denied')}});window.dispatchEvent(new Event('storage'));});
+      await p.waitForFunction(()=>document.querySelector('.daily-summary').hidden && !document.querySelector('.daily-badge'));
+      assert(await link.evaluate(el=>el===document.activeElement));
+      await p.evaluate(()=>{Object.defineProperty(window,'localStorage',window.storageDescriptor);window.dispatchEvent(new Event('storage'));});
+      await p.waitForFunction(()=>!document.querySelector('.daily-summary').hidden && document.querySelector('.daily-badge'));
+      assert.equal(await p.evaluate(()=>window.savedStorage.length),1);
+      assert(await link.evaluate(el=>el===document.activeElement));
+      await p.close();
+    }
     // Read existing IndexedDB records even when the database-listing API is unavailable.
     {
       const p=await browser.newPage();

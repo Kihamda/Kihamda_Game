@@ -4,6 +4,16 @@ const root=path.resolve(process.env.SITE_DIR||'site');
 const gameUrl=(origin,game)=>`${origin}/${process.env.SITE_DIR?`play-${game}.html`:`game.html?game=${game}`}${game==='lights'?(process.env.SITE_DIR?'?mode=daily':'&mode=daily'):''}`;
 const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep))return res.writeHead(400).end();fs.readFile(file,(error,data)=>{if(error)return res.writeHead(404).end();res.setHeader('Content-Type',{'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript'}[path.extname(file)]||'application/octet-stream');res.end(data)})});
 async function solve(page,game,partial=false){
+  if(['sum','path'].includes(game)){
+    await page.waitForFunction(()=>document.querySelectorAll('#board button').length&&!document.querySelector('#restart').disabled);
+    const solution=await page.evaluate(game=>{
+      if(game==='sum'){const values=[...document.querySelectorAll('#board button')].map(b=>Number(b.textContent)),target=Number(document.querySelector('#status').textContent.match(/目標 (\d+)/)[1]);for(let a=0;a<values.length;a++)for(let b=a+1;b<values.length;b++)for(let c=b+1;c<values.length;c++)if(values[a]+values[b]+values[c]===target)return [a,b,c]}
+      const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),puzzle=generateFivePath('easy',date),size=puzzle.size;
+      function search(steps){const state=validPathSteps(puzzle,steps);if(!state)return null;const last=state.trail.at(-1);if(last===puzzle.goal)return steps.map(step=>step[0]);for(const next of [last-size,last+size,...(last%size?[last-1]:[]),...(last%size<size-1?[last+1]:[])]){if(next<0||next>=size*size)continue;const result=search([...steps,[next]]);if(result)return result}return null}return search([]);
+    },game);
+    assert(solution);for(const i of solution){await page.locator('#board button').nth(i).click();await page.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+    assert((await page.locator('#status').textContent()).includes('クリア'));return;
+  }
   if(['garden','lights'].includes(game))await page.waitForFunction(()=>document.querySelectorAll('#board button').length&&!document.querySelector('#restart').disabled);
   const cells=page.locator('#board button');
   const mask=await page.evaluate(game=>{
@@ -25,6 +35,86 @@ async function solve(page,game,partial=false){
   await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
   try{
     const origin=`http://127.0.0.1:${server.address().port}`,context=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),page=await context.newPage();
+    if(!process.env.CHECK_GENERATED_ANALYTICS&&!process.env.CHECK_DAILY_RECOMMENDATION_ONLY){
+      for(const difficulty of ['easy','normal','hard','oni','kiwami']){
+        const sender=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await sender.newPage();
+        await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+        const url=new URL(gameUrl(origin,'path'));url.searchParams.set('difficulty',difficulty);
+        await p.goto(url.toString());await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+        const board=q=>q.locator('#board').evaluate(el=>({text:el.textContent,buttons:[...el.querySelectorAll('button')].map(b=>[b.textContent,b.className,b.getAttribute('aria-label')])}));
+        const day=Math.floor(Date.UTC(2026,9,30)/86400000),levels=JSON.parse(fs.readFileSync('ops/path-five-fixtures.json','utf8'));
+        const original=await board(p),puzzle=difficulty==='normal'?await p.evaluate(()=>generatePathPuzzle(2026,10,30)):levels[difficulty][(day+7*Math.floor(day/levels[difficulty].length))%levels[difficulty].length];
+        async function finish(q){for(let i=1;i<puzzle.solution.length;i++){const next=puzzle.solution[i];await q.locator('#board button').nth(next).click();await q.waitForFunction(()=>!document.querySelector('#restart').disabled);if(puzzle.portal?.includes(next))i++}assert.match(await q.locator('#status').textContent(),/^クリア/)}
+        await finish(p);await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});
+        const shared=new URL((await p.evaluate(()=>navigator.clipboard.readText())).split('\n').at(-1));
+        assert.equal(shared.searchParams.get('difficulty'),difficulty);assert.equal(shared.searchParams.get('version'),'2');assert.equal(shared.searchParams.get('date'),'2026-10-30');
+        const recipient=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),q=await recipient.newPage();await q.clock.install({time:new Date('2026-10-31T03:00:00Z')});
+        const local=new URL(gameUrl(origin,'path'));for(const [key,value] of shared.searchParams)local.searchParams.set(key,value);
+        await q.goto(local.toString());await q.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+        assert.equal(await q.locator('#category').textContent(),'チャレンジ 2026-10-30');assert.deepEqual(await board(q),original,`${difficulty}: shared board`);
+        await finish(q);await q.locator('#copy-result').click();await q.locator('#copy-feedback').waitFor({state:'visible'});assert.equal((await q.evaluate(()=>navigator.clipboard.readText())).split('\n').at(-1),shared.toString());
+        await recipient.close();await sender.close();console.log(`path ${difficulty}: shared board, clear and reshare passed`);
+      }
+      if(process.env.CHECK_PATH_SHARE_LEVELS){await context.close();return}
+    }
+    if(!process.env.CHECK_GENERATED_ANALYTICS){
+    for(const width of [375,1280]){
+      const p=await browser.newPage({viewport:{width,height:800}});
+      await p.goto(origin+(process.env.SITE_DIR?'/site-info.html':'/about.html'));
+      assert(await p.getByText('共有リンクから開く「チャレンジ」の途中経過は保存されず、ページを閉じると消えます。',{exact:false}).isVisible());
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.close();
+    }
+    for(const game of ['swap','balance','circuit','sort'])for(const width of [375,1280]){
+      const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
+      await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      await session.addInitScript(()=>localStorage.setItem('kihamda-daily-clear-v1-lights-2026-10-30','1'));
+      const url=new URL(gameUrl(origin,game));if(['swap','balance','sort'].includes(game))url.searchParams.set('mode','daily');
+      await p.goto(url.toString());await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      const cells=p.locator('#board > button');
+      if(game==='swap'){
+        const goal=await p.evaluate(()=>generateDailySwap('2026-10-30').goal);
+        for(let i=0;i<9;i++){const values=(await cells.allTextContents()).map(Number);if(values[i]!==goal[i]){await cells.nth(i).click();await cells.nth(values.indexOf(goal[i])).click();if((await p.locator('#status').textContent()).includes('クリア'))break}}
+      }else if(game==='balance'){
+        const order=await p.evaluate(()=>generateDailyBalance('2026-10-30'));await p.locator('.balance-mode').nth(1).click();for(const i of order)await p.locator('.balance-choice').nth(i).click();await p.locator('.balance-submit').click();
+      }else if(game==='circuit'){
+        const d=Math.floor(Date.UTC(2026,9,30)/86400000),fixtures=JSON.parse(fs.readFileSync('ops/circuit-fixtures.json','utf8')).normal,presses=fixtures[(d+73*Math.floor(d/256))%256].presses;
+        for(let i=0;i<presses.length;i++)for(let j=0;j<presses[i];j++){if((await p.locator('#status').textContent()).startsWith('クリア'))break;await cells.nth(i).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      }else{
+        const bottles=p.locator('#board>button:not(.sort-undo)'),moves=JSON.parse(fs.readFileSync('ops/sort-five-fixtures.json','utf8')).normal;
+        for(const [a,b] of moves){await bottles.nth(a).click();await bottles.nth(b).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+      }
+      assert.match(await p.locator('#status').textContent(),/クリア|正解/);
+      const expected={swap:'balance',balance:'circuit',circuit:'garden',sort:'swap'}[game],titles={swap:'たし算スワップ',balance:'くらべて順番',circuit:'くるくる回路',garden:'かずの花壇',sort:'いろわけボトル'};
+      await p.waitForFunction(expected=>document.querySelector('.next-daily a')?.dataset.game===expected,expected,{timeout:10000});
+      assert(await p.getByText('日替わりパズルは明日も新しい問題で遊べるよ。').isVisible());assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await p.locator('.next-daily a').click();await p.waitForFunction(title=>document.querySelector('#title')?.textContent.includes(title),titles[expected]);
+      await p.goto(origin+'/index.html');await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 2 / 8 クリア'));
+      assert(await p.getByRole('link',{name:new RegExp(titles[game]+'.*クリア済み')}).isVisible());
+      await session.close();console.log(`${width}px: ${game} clear, saved home summary and recommendation passed`);
+    }
+    for(const game of ['garden','lights','sum','path'])for(const width of [375,1280]){
+      const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
+      await session.addInitScript(game=>{
+        const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+        localStorage.setItem(`kihamda-daily-clear-v1-balance-${today}`,'1');
+        if(game==='garden')Object.defineProperty(indexedDB,'databases',{value:()=>new Promise(()=>{})});
+      },game);
+      await p.goto(gameUrl(origin,game)+(game==='path'?(process.env.SITE_DIR?'?':'&')+'difficulty=easy':''));await solve(p,game);
+      const recommendation=p.locator('.next-daily a');
+      const expected={garden:'sum',lights:'garden',sum:'path',path:'sort'}[game];
+      await p.waitForFunction(expected=>document.querySelector('.next-daily a')?.dataset.game===expected && document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'),expected,{timeout:10000});
+      assert.match(await recommendation.textContent(),/おすすめの今日のパズル/);
+      assert(await p.getByText('日替わりパズルは明日も新しい問題で遊べるよ。').isVisible());
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await recommendation.click();await p.waitForFunction(title=>document.querySelector('#title')?.textContent.includes(title),{garden:'ぴったり3枚',lights:'かずの花壇',sum:'道つなぎ',path:'いろわけボトル'}[game]);
+      await p.goto(origin+'/index.html');
+      await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 2 / 8 クリア'));
+      assert(await p.getByRole('link',{name:{garden:/かずの花壇.*クリア済み/,lights:/ひかりのスイッチ.*クリア済み/,sum:/ぴったり3枚.*クリア済み/,path:/道つなぎ.*クリア済み/}[game]}).isVisible());
+      await session.close();console.log(`${width}px: ${game} clear, saved home summary and recommendation passed${game==='garden'?' with stalled database listing':''}`);
+    }
+      if(process.env.CHECK_DAILY_RECOMMENDATION_ONLY){await context.close();return}
+    }
     if(process.env.CHECK_GENERATED_ANALYTICS){
       const measurementId='G-'+'1'.repeat(10),requests=[];
       await context.route('**/*',async route=>{
@@ -60,8 +150,9 @@ async function solve(page,game,partial=false){
       const text=await page.evaluate(()=>navigator.clipboard.readText());
       assert.equal(await page.evaluate(()=>shareProgressGrid('0回で正解')), '進捗（🟩 = 1回）\n⬜⬜⬜⬜⬜');
       const capped=await page.evaluate(()=>shareProgressGrid('40手')); assert(capped.includes('25マスまで表示')); assert.equal([...capped.split('\n').slice(1).join('')].filter(cell=>cell==='🟩').length,25);
-      assert.match(text,/#\d+ 2026-10-27 \d+手\r?\n進捗（🟩 = 1手）\r?\n(?:[🟩⬜]+\r?\n)+https:\/\/game\.kihamda\.net\/play-/);
-      const count=Number(text.match(/(\d+)手/)[1]); const grid=text.split('\n').slice(2,-1).join(''); assert.equal([...grid].filter(cell=>cell==='🟩').length,Math.min(count,25));
+      assert.match(text,/#\d+ 2026-10-27 \d+手\r?\n進捗（🟩 = 1手）\r?\n(?:[🟩⬜]+\r?\n)+同じ問題に挑戦\r?\nhttps:\/\/game\.kihamda\.net\/play-/);
+      const count=Number(text.match(/(\d+)手/)[1]); const grid=text.split('\n').slice(2,-2).join(''); assert.equal([...grid].filter(cell=>cell==='🟩').length,Math.min(count,25));
+      assert.equal(new URL(await page.locator('#share-x').getAttribute('href')).searchParams.get('text'),text.replace(/\r\n/g,'\n'));
       assert(text.endsWith(`play-${game}.html${game==='lights'?'?mode=daily&difficulty=normal&version=2&date=2026-10-27':'?difficulty=normal&version=2&date=2026-10-27'}`));
       const recipient=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),challenge=await recipient.newPage();
       await challenge.clock.install({time:new Date('2026-10-28T03:00:00Z')});
@@ -76,11 +167,51 @@ async function solve(page,game,partial=false){
       const reshared=await challenge.evaluate(()=>navigator.clipboard.readText());
       assert.match(reshared,/#\d+ 2026-10-27 \d+手\r?\n進捗（🟩 = 1手）/);
       assert.equal(reshared.split('\n').at(-1),shared.toString(),`${game}: resharing must retain the challenge URL`);
+      const today=challenge.locator('.next-daily a');
+      assert.match(await today.textContent(),/今日のパズルを遊ぶ/);
+      await today.click();await challenge.waitForFunction(()=>document.querySelector('#category').textContent==='今日のパズル 2026-10-28');
+      assert.equal(new URL(challenge.url()).searchParams.has('date'),false);
       await recipient.close();
       await page.reload();if(['garden','lights'].includes(game))await page.waitForFunction(()=>document.querySelectorAll('#board button').length&&!document.querySelector('#restart').disabled);assert(await page.locator('#copy-result').isVisible());
       await page.locator('#restart').click();if(['garden','lights'].includes(game))await page.waitForFunction(()=>!document.querySelector('#restart').disabled);assert(await page.locator('#copy-result').isHidden());assert(await page.locator('#copy-feedback').isHidden());
     }
     await context.close();
+    for(const game of ['swap','balance'])for(const width of [375,1280]){
+      const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
+      await p.clock.install({time:new Date('2026-10-31T03:00:00Z')});
+      const url=new URL(gameUrl(origin,game));
+      for(const [key,value] of Object.entries({mode:'daily',difficulty:'normal',version:'1',date:'2026-10-30'}))url.searchParams.set(key,value);
+      await p.goto(url.toString());
+      if(game==='swap'){
+        const cells=p.locator('#board > button'),goal=await p.evaluate(()=>generateDailySwap('2026-10-30').goal);
+        for(let i=0;i<9;i++){const values=(await cells.allTextContents()).map(Number);if(values[i]!==goal[i]){await cells.nth(i).click();await cells.nth(values.indexOf(goal[i])).click();if((await p.locator('#status').textContent()).includes('クリア'))break}}
+      }else{
+        const order=await p.evaluate(()=>generateDailyBalance('2026-10-30'));await p.locator('.balance-mode').nth(1).click();for(const i of order)await p.locator('.balance-choice').nth(i).click();await p.locator('.balance-submit').click();
+      }
+      const today=p.locator('.next-daily a');await today.waitFor({state:'visible'});
+      assert.match(await today.textContent(),/今日のパズルを遊ぶ/);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await today.click();await p.waitForFunction(()=>document.querySelector('#category').textContent==='今日のパズル 2026-10-31');
+      assert.equal(new URL(p.url()).searchParams.has('date'),false);
+      await session.close();
+    }
+    // A daily board left open across midnight still shares its original date.
+    {
+      const session=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await session.newPage();
+      await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      const url=new URL(gameUrl(origin,'swap'));url.searchParams.set('mode','daily');
+      await p.goto(url.toString());
+      const cells=p.locator('#board > button'),goal=await p.evaluate(()=>generateDailySwap('2026-10-30').goal);
+      await p.clock.setFixedTime(new Date('2026-10-31T03:00:00Z'));
+      for(let i=0;i<9;i++){const values=(await cells.allTextContents()).map(Number);if(values[i]!==goal[i]){await cells.nth(i).click();await cells.nth(values.indexOf(goal[i])).click();if((await p.locator('#status').textContent()).includes('クリア'))break}}
+      assert.match(await p.locator('#status').textContent(),/^クリア/);
+      await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});
+      const text=await p.evaluate(()=>navigator.clipboard.readText());
+      assert.match(text,/ふつう #\d+ 2026-10-30 \d+回でクリア\r?\n進捗（🟩 = 1回）/);
+      assert.equal(new URL(text.split('\n').at(-1)).searchParams.get('date'),'2026-10-30');
+      assert.equal(await p.evaluate(()=>localStorage.getItem('kihamda-daily-clear-v1-swap-2026-10-31')),null);
+      await session.close();
+    }
     // Open the copied result in a fresh session on the following day.
     for(const [game,difficulty] of [['circuit','normal'],['path','easy'],['sum','easy'],...['easy','normal','hard','oni','kiwami'].map(mode=>['sort',mode])]){
       const sender=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await sender.newPage();
@@ -135,6 +266,9 @@ async function solve(page,game,partial=false){
       const reshared=await challenge.evaluate(()=>navigator.clipboard.readText());
       assert.match(reshared,/#\d+ 2026-10-30 \d+手\r?\n進捗（🟩 = 1手）/,`${game}: challenge result includes number and progress`);
       assert.equal(reshared.split('\n').at(-1),shared.toString(),`${game}: resharing retains the challenge URL`);
+      await challenge.locator('.next-daily a').click();
+      await challenge.waitForFunction(()=>document.querySelector('#category').textContent==='今日のパズル 2026-10-31');
+      assert.equal(new URL(challenge.url()).searchParams.has('date'),false);
       await recipient.close();await sender.close();
     }
     for(const game of ['circuit','lights','garden','sort']) {
@@ -194,6 +328,23 @@ async function solve(page,game,partial=false){
     assert((await fallbackText.inputValue()).includes('https://game.kihamda.net/play-garden.html'));
     assert(await fallbackText.evaluate(el=>document.activeElement===el&&el.selectionStart===0&&el.selectionEnd===el.value.length));
     await shareDenied.close();
+    const movedFocus=await browser.newContext();
+    await movedFocus.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>new Promise((resolve,reject)=>{window.failCopy=reject})}}));
+    const focusPage=await movedFocus.newPage();await focusPage.goto(gameUrl(origin,'garden'));await solve(focusPage,'garden');
+    await focusPage.locator('#copy-result').focus();await focusPage.keyboard.press('Enter');await focusPage.locator('#restart').focus();
+    await focusPage.evaluate(()=>window.failCopy(new Error('denied')));
+    const focusManual=focusPage.getByRole('textbox',{name:'下の文章を選んでコピーしてね'});await focusManual.waitFor({state:'visible'});
+    assert(await focusPage.locator('#restart').evaluate(el=>document.activeElement===el),'a delayed copy failure must not steal focus');
+    assert((await focusManual.inputValue()).includes('https://game.kihamda.net/play-garden.html'));
+    await movedFocus.close();
+    const movedShareFocus=await browser.newContext();
+    await movedShareFocus.addInitScript(()=>{Object.defineProperty(navigator,'share',{value:()=>new Promise((resolve,reject)=>{window.failShare=reject})});Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('denied')}}})});
+    const shareFocusPage=await movedShareFocus.newPage();await shareFocusPage.goto(gameUrl(origin,'garden'));await solve(shareFocusPage,'garden');
+    await shareFocusPage.locator('#share-result').focus();await shareFocusPage.keyboard.press('Enter');await shareFocusPage.locator('#restart').focus();
+    await shareFocusPage.evaluate(()=>window.failShare(new Error('share failed')));
+    await shareFocusPage.getByRole('textbox',{name:'下の文章を選んでコピーしてね'}).waitFor({state:'visible'});
+    assert(await shareFocusPage.locator('#restart').evaluate(el=>document.activeElement===el),'a delayed share failure must not steal focus');
+    await movedShareFocus.close();
     const delayedShare=await browser.newContext();
     await delayedShare.addInitScript(()=>{let copies=0;Object.defineProperty(navigator,'share',{value:()=>new Promise((resolve,reject)=>{window.failShare=reject})});Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>++copies===1?Promise.resolve():Promise.reject(new Error('unexpected fallback'))}})});
     const delayedPage=await delayedShare.newPage();await delayedPage.goto(gameUrl(origin,'garden'));await solve(delayedPage,'garden');
@@ -524,7 +675,7 @@ async function solve(page,game,partial=false){
     }
     const bottle=await browser.newContext();
     await bottle.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args)});
-    await bottle.route(/\/game(?:-no-shift|-daily)?\.js(?:\?.*)?$/,async route=>{
+    await bottle.route(/\/game(?:-no-shift|-daily|-sort)?\.js(?:\?.*)?$/,async route=>{
       const response=await route.fetch(),source=await response.text();
       const marker='function generateTrialSortPuzzle(mode,date){';
       assert(source.includes(marker));

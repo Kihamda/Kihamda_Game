@@ -47,17 +47,17 @@ for(const width of [320,375,1280]){
  } finally {release();await c.close()}
  console.log('Local daily records display while another data request and database listing are pending');
 }
-{
+for(const listing of ['rejected','stalled']){
  const c=await b.newContext(),p=await c.newPage();
- await c.addInitScript(()=>Object.defineProperty(indexedDB,'databases',{value:()=>Promise.reject(new Error('listing failed'))}));
+ await c.addInitScript(listing=>Object.defineProperty(indexedDB,'databases',{value:()=>listing==='rejected'?Promise.reject(new Error('listing failed')):new Promise(()=>{})}),listing);
  await p.goto(url);
  await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 0 / 8 クリア'));
  const record={date:await p.evaluate(()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())),cells:Array(16).fill(false),moves:1};
  await p.evaluate(async record=>{const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('kihamda-games-daily',1);req.onupgradeneeded=()=>req.result.createObjectStore('games');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});await new Promise((resolve,reject)=>{const tx=db.transaction('games','readwrite');tx.objectStore('games').put([record],'lights');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close()},record);
- await p.reload();await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'));
+ await p.reload();await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 1 / 8 クリア'),null,{timeout:10000});
  assert(await p.getByRole('link',{name:/ひかりのスイッチ.*クリア済み/}).isVisible());
  assert.deepEqual(await p.evaluate(async()=>{const db=await new Promise(resolve=>{const req=indexedDB.open('kihamda-games-daily');req.onsuccess=()=>resolve(req.result)});const value=await new Promise(resolve=>{const req=db.transaction('games').objectStore('games').get('lights');req.onsuccess=()=>resolve(req.result)});db.close();return value}),[record]);
- await c.close();console.log('Daily database records remain visible when listing fails');
+ await c.close();console.log(`Daily database records remain visible when listing is ${listing}`);
 }
 const c=await b.newContext({javaScriptEnabled:false}),p=await c.newPage();await p.goto(url);assert(await p.locator('.filters').isHidden());assert(await p.locator('.game-search').isHidden());assert.equal(await p.locator('.card').filter({visible:true}).count(),20);await c.close();console.log('JavaScript disabled: all games visible');
 }finally{await b.close();server.close()}})().catch(e=>{console.error(e);server.close();process.exitCode=1});
