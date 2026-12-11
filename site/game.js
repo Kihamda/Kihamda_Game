@@ -1991,7 +1991,7 @@ function offerCopy(text) {
     const urlStart=text.lastIndexOf('\n');
     const shareData=urlStart<0?{text}:{text:text.slice(0,urlStart),url:text.slice(urlStart+1)};
     try { await navigator.share(shareData); }
-    catch (error) { if(error.name!=='AbortError' && generation===runGeneration && attempt===copyAttempt && copyResult.onclick===copyHandler && !copyResult.hidden && (!['path','sum'].includes(id) || activeDailyDate===null || startedDate===todayInTokyo())) await copyHandler(null, focusAtStart); }
+    catch (error) { if(error?.name!=='AbortError' && generation===runGeneration && attempt===copyAttempt && copyResult.onclick===copyHandler && !copyResult.hidden && (!['path','sum'].includes(id) || activeDailyDate===null || startedDate===todayInTokyo())) await copyHandler(null, focusAtStart); }
   };
 }
 // Keep the newest day and one earlier day without letting an old tab replace newer progress.
@@ -3443,12 +3443,12 @@ async function findUntouchedDaily() {
       await dailyLevelsLoading;
     }
     const parsers = {
-      circuit: circuitRecoveryModules.createParser(),
-      lights: lightsRecoveryModules.createParser(),
-      garden: gardenRecoveryModules.createParser(),
-      sum: recoveryModules.createParser({sum:generateFiveSum}),
-      path: pathRecoveryModules.createParser({pathLevels,pathGenerator:generatePathPuzzle}),
-      sort: sortRecoveryModules.createParser(generateTrialSortPuzzle),
+      circuit: candidates.includes('circuit') ? circuitRecoveryModules.createParser() : null,
+      lights: candidates.includes('lights') ? lightsRecoveryModules.createParser() : null,
+      garden: candidates.includes('garden') ? gardenRecoveryModules.createParser() : null,
+      sum: candidates.includes('sum') ? recoveryModules.createParser({sum:generateFiveSum}) : null,
+      path: candidates.includes('path') ? pathRecoveryModules.createParser({pathLevels,pathGenerator:generatePathPuzzle}) : null,
+      sort: candidates.includes('sort') ? sortRecoveryModules.createParser(generateTrialSortPuzzle) : null,
     };
     function eligibleProgress(game, key, parsed) {
       if (parsed.state !== 'ready') return false;
@@ -3692,9 +3692,13 @@ dailyLinks.className = 'next-games-links next-daily';
 if (dailyIndex !== -1) setDailyLink(dailyOrder[(dailyIndex+1)%dailyOrder.length], 'ほかの今日のパズル');
 dailyLinks.append(dailyLink);
 nextGames.append(nextTitle, nextLinks, dailyLinks, tomorrow);
-nextGames.addEventListener('click', event => {
+function trackNextGameClick(event) {
   const link = event.target.closest('a[data-game]');
   if (link && nextGames.contains(link)) trackGameEvent('next_game_click', {next_game_id:link.dataset.game});
+}
+nextGames.addEventListener('click', trackNextGameClick);
+nextGames.addEventListener('auxclick', event => {
+  if (event.button === 1) trackNextGameClick(event);
 });
 for (const [selector, method] of [['#copy-result','copy'], ['#share-result','web_share'], ['#share-x','x']]) {
   document.querySelector(selector).addEventListener('click', () => trackGameEvent('share_click', {method}));

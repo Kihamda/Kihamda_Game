@@ -506,9 +506,9 @@ function generatePathPuzzle(year, month, dayOfMonth) {
       links.forEach((link,i)=>{
         const badge=link.querySelector('.daily-badge');
         if(!cleared.has(games[i])) badge?.remove();
-        else if(!badge){const added=document.createElement('span');added.className='daily-badge';added.textContent='クリア済み';link.append(added);}
+        else if(!badge){const added=document.createElement('span');added.className='daily-badge';added.textContent=' クリア済み';link.append(added);}
       });
-      const text=`今日 ${cleared.size} / 8 クリア　連続クリア ${streak}日`;
+      const text=`今日 ${cleared.size} / 8 クリア　連続クリア ${streak}日${streak && !dates.has(today)?'（昨日まで）':''}`;
       if(summary.textContent!==text) summary.textContent=text;
       summary.hidden=note.hidden=false;
     } catch (_) {

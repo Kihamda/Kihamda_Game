@@ -321,7 +321,10 @@ function loadSortData() {
         if source.count(marker) != 1:
             raise ValueError('Cannot defer recovery loading')
         source = source.replace(marker, '''    if (!candidates.length) return null;
-    await loadDailyRecovery();
+    const recovery = {circuit:circuitRecoveryModules, lights:lightsRecoveryModules,
+      garden:gardenRecoveryModules, sum:recoveryModules, path:pathRecoveryModules, sort:sortRecoveryModules};
+    const recoveryLoad = candidates.some(game => game in recovery && !recovery[game])
+      ? loadDailyRecovery() : Promise.resolve();
     if (!gardenLevels || !sumLevels || !pathLevels) {''', 1)
         old_levels = '''    if (!gardenLevels || !sumLevels || !pathLevels) {
       if (!dailyAssetBase) throw Error('daily data path unavailable');
@@ -337,9 +340,9 @@ function loadSortData() {
     }'''
         new_levels = '''    const neededLevels = ['garden','sum','path'].filter(game => candidates.includes(game));
     dailyLevelsLoading ||= {};
-    await Promise.all(neededLevels.map(game => {
+    await Promise.all([recoveryLoad, candidates.includes('sort') ? loadSortData() : Promise.resolve(), ...neededLevels.map(game => {
       if (({garden:gardenLevels,sum:sumLevels,path:pathLevels})[game]) return;
-      if (!dailyAssetBase) throw Error('daily data path unavailable');
+      if (!dailyAssetBase) return Promise.reject(Error('daily data path unavailable'));
       dailyLevelsLoading[game] ||= fetch(new URL(`${game}-levels.json`,dailyAssetBase))
         .then(response => {
           if (!response.ok) throw Error('daily data unavailable');
@@ -350,14 +353,10 @@ function loadSortData() {
           else pathLevels ||= levels;
         }).catch(error => { delete dailyLevelsLoading[game]; throw error; });
       return dailyLevelsLoading[game];
-    }));'''
+    })]);'''
         if source.count(old_levels) != 1:
             raise ValueError('Cannot defer unused daily data')
         source = source.replace(old_levels, new_levels, 1)
-        marker = "    const parsers = {\n      circuit: circuitRecoveryModules.createParser(),"
-        if source.count(marker) != 1:
-            raise ValueError('Cannot defer sort data loading')
-        source = source.replace(marker, "    if (candidates.includes('sort')) await loadSortData();\n" + marker, 1)
     # The selected game retains its own data; recommendation loads missing data
     # from the same immutable release only after a daily clear.
     if selected is not None:
