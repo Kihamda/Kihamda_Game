@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
+from minify_assets import minify_assets
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = 'a' * 40
@@ -85,7 +86,15 @@ class DeployTest(unittest.TestCase):
         self.assertIn('site-info.html', ftp.files)
         self.assertEqual(ftp.files['ads.txt'], (ROOT / 'site' / 'ads.txt').read_bytes())
         self.assertNotIn(f'kg-releases/{SHA}/ads.txt', ftp.files)
+        original = (ROOT / 'site' / 'game.js').read_bytes()
+        expected = {'game.js': original}
+        minify_assets(expected)
+        self.assertEqual(ftp.files[f'kg-releases/{SHA}/game.js'], expected['game.js'])
+        self.assertLess(len(expected['game.js']), len(original))
         for name in ('index.html', 'game.html', 'catalog.js', 'game.js', 'game-no-shift.js', 'game-non-daily.js', 'game-daily.js', 'game-garden.js', 'game-sum.js', 'game-path.js', 'game-three.js', 'game-number.js', 'game-mirror.js', 'game-series.js', 'game-shift.js', 'garden-levels.json', 'sum-levels.json', 'path-levels.json', 'sort-levels.json', 'style.css', 'about.html'):
+            self.assertIn(f'kg-releases/{SHA}/{name}', ftp.files)
+            self.assertIn(('store', f'kg-releases/{SHA}/{name}'), ftp.events[:-1])
+        for name in ('game-storage.js', 'game-shared.js', 'game-no-shift-tail.js', 'game-sort-tail.js'):
             self.assertIn(f'kg-releases/{SHA}/{name}', ftp.files)
             self.assertIn(('store', f'kg-releases/{SHA}/{name}'), ftp.events[:-1])
         self.assertEqual(ftp.events[-1][1], 'sitemap.xml')

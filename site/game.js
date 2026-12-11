@@ -1838,6 +1838,11 @@ const shuffle = values => { const a = [...values]; for (let i = a.length - 1; i 
 let sumDifficulty=['easy','hard','oni','kiwami'].includes(params.get('difficulty'))?params.get('difficulty'):'normal';
 const sumRequested=params.get('difficulty'),sumVersion=params.get('version'),sumDate=params.get('date');
 const sumDateMs=Date.parse(`${sumDate}T00:00:00Z`);
+function todayInTokyo() {
+  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  const part=type=>parts.find(item=>item.type===type).value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
 const swapDate=sumDate,invalidSwapDate=swapDate!==null&&(params.get('mode')!=='daily'||!/^\d{4}-\d{2}-\d{2}$/.test(swapDate)||!Number.isFinite(sumDateMs)||new Date(sumDateMs).toISOString().slice(0,10)!==swapDate||swapDate<'1970-01-01'||swapDate>todayInTokyo()||!swapLevels.includes(swapRequested)||swapVersion!=='1');
 const balanceDate=sumDate,invalidBalanceDate=balanceDate!==null&&(params.get('mode')!=='daily'||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(balanceDate)||!Number.isFinite(sumDateMs)||new Date(sumDateMs).toISOString().slice(0,10)!==balanceDate||balanceDate<'1970-01-01'||balanceDate>todayInTokyo()||!balanceLevels.includes(balanceRequested)||balanceVersion!=='1');
 const circuitDate=sumDate;
@@ -1983,7 +1988,9 @@ function offerCopy(text) {
   copyResult.onclick = copyHandler;
   shareResult.onclick=async()=>{
     const generation=runGeneration, attempt=++copyAttempt, startedDate=todayInTokyo(), focusAtStart=document.activeElement;
-    try { await navigator.share({text}); }
+    const urlStart=text.lastIndexOf('\n');
+    const shareData=urlStart<0?{text}:{text:text.slice(0,urlStart),url:text.slice(urlStart+1)};
+    try { await navigator.share(shareData); }
     catch (error) { if(error.name!=='AbortError' && generation===runGeneration && attempt===copyAttempt && copyResult.onclick===copyHandler && !copyResult.hidden && (!['path','sum'].includes(id) || activeDailyDate===null || startedDate===todayInTokyo())) await copyHandler(null, focusAtStart); }
   };
 }
@@ -3218,11 +3225,6 @@ function recoverDailyConflict() {
 let activeDailyDate=null, dailyTimer=null, isStaleDaily=false;
 const restart=document.querySelector('#restart');
 restart.addEventListener('click', () => { analyticsStarted=false;analyticsCleared=false; }, true);
-function todayInTokyo() {
-  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
-  const part=type=>parts.find(item=>item.type===type).value;
-  return `${part('year')}-${part('month')}-${part('day')}`;
-}
 function refreshDailyDate() {
   if(!activeDailyDate)return;
   const stale=activeDailyDate!==todayInTokyo();
@@ -3422,6 +3424,12 @@ async function findUntouchedDaily() {
   const candidates = dailyOrder.filter(game => game !== id);
   const date = todayInTokyo();
   try {
+    for (const game of [...candidates]) {
+      if (localStorage.getItem(`kihamda-daily-clear-v1-${game}-${date}`) === '1') {
+        candidates.splice(candidates.indexOf(game), 1);
+      }
+    }
+    if (!candidates.length) return null;
     if (!gardenLevels || !sumLevels || !pathLevels) {
       if (!dailyAssetBase) throw Error('daily data path unavailable');
       dailyLevelsLoading ||= Promise.all([gardenLevels,sumLevels,pathLevels].map(async (levels,index) => {
@@ -3433,11 +3441,6 @@ async function findUntouchedDaily() {
       })).then(([garden,sum,path])=>{gardenLevels ||= garden;sumLevels ||= sum;pathLevels ||= path;})
         .catch(error=>{dailyLevelsLoading=null;throw error});
       await dailyLevelsLoading;
-    }
-    for (const game of [...candidates]) {
-      if (localStorage.getItem(`kihamda-daily-clear-v1-${game}-${date}`) === '1') {
-        candidates.splice(candidates.indexOf(game), 1);
-      }
     }
     const parsers = {
       circuit: circuitRecoveryModules.createParser(),
@@ -3536,32 +3539,31 @@ async function findUntouchedDaily() {
         return sums(values).some((value,i)=>value!==goalSums[i]);
       });
     }
-    function validUnclearedSortLegacy(key, raw) {
-      if (!/^kihamda-daily-sort(?:-previous)?$/.test(key)) return false;
+    function validUnclearedSortLegacy(records) {
+      if (!Array.isArray(records) || records.length>2 || new Set(records.map(record=>record?.date)).size!==records.length) return false;
       try {
-        const record=JSON.parse(raw), day=record?.date, time=Date.parse(`${day}T00:00:00Z`);
+        return records.every(record=>{
+        const day=record?.date, time=Date.parse(`${day}T00:00:00Z`);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(time) || new Date(time).toISOString().slice(0,10)!==day || day>date) return false;
-        const other=localStorage.getItem(key.endsWith('-previous')?'kihamda-daily-sort':'kihamda-daily-sort-previous');
-        if (other!==null && JSON.parse(other)?.date===day) return false;
         const tubes=generateDailySortPuzzle(...day.split('-').map(Number));
         if (!sortRecoveryModules.validateHistory(tubes,record.actions,false,null)) return false;
         for (const [from,to] of record.actions) tubes[to].push(tubes[from].pop());
         return day<date || !tubes.every(tube=>!tube.length || tube.length===3 && tube.every(color=>color===tube[0]));
+        });
       } catch (_) { return false; }
     }
-    function validUnclearedBoardLegacy(game, key, raw) {
-      const base=`kihamda-daily-${game}`;
-      if (key!==base && key!==`${base}-previous`) return false;
+    function validUnclearedBoardLegacy(game, records) {
+      if (!Array.isArray(records) || records.length>2 || new Set(records.map(record=>record?.date)).size!==records.length) return false;
       try {
-        const record=JSON.parse(raw), day=record?.date, time=Date.parse(`${day}T00:00:00Z`);
+        return records.every(record=>{
+        const day=record?.date, time=Date.parse(`${day}T00:00:00Z`);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(time) || new Date(time).toISOString().slice(0,10)!==day || day>date || !Number.isSafeInteger(record.moves) || record.moves<0) return false;
-        const other=localStorage.getItem(key===base?`${base}-previous`:base);
-        if (other!==null && JSON.parse(other)?.date===day) return false;
         if (game==='garden') return Array.isArray(record.cells) && record.cells.length===16 && record.cells.every(cell=>typeof cell==='boolean') && (day<date || record.cells.some((cell,i)=>Number(cell)!==((generateLegacyGarden(day)>>i)&1)));
         if (game==='lights') return Array.isArray(record.cells) && record.cells.length===16 && record.cells.every(cell=>typeof cell==='boolean') && (day<date || record.cells.some(Boolean));
         if (!Array.isArray(record.turns) || record.turns.length!==9 || !record.turns.every(turn=>Number.isInteger(turn)&&turn>=0&&turn<4)) return false;
         const puzzle=generateCircuitPuzzle(...day.split('-').map(Number));
         return day<date || !circuitSolved(puzzle.masks.map((mask,i)=>rotateCircuit(mask,record.turns[i])),3,puzzle.start ?? 0,puzzle.end ?? 8);
+        });
       } catch (_) { return false; }
     }
     // Fixed pages load the swap model only when an existing record needs validation.
@@ -3604,8 +3606,13 @@ async function findUntouchedDaily() {
             if (validUnclearedBalanceLegacy(records)) continue;
           } catch (_) {}
         }
-        if (game==='sort' && validUnclearedSortLegacy(key,localStorage.getItem(key))) continue;
-        if ((game==='lights' || game==='circuit' || game==='garden') && validUnclearedBoardLegacy(game,key,localStorage.getItem(key))) continue;
+        if ((game==='sort' || game==='lights' || game==='circuit' || game==='garden') && (key===`kihamda-daily-${game}` || key===`kihamda-daily-${game}-previous`)) {
+          try {
+            const base=`kihamda-daily-${game}`;
+            const records=[base,`${base}-previous`].map(name=>localStorage.getItem(name)).filter(raw=>raw!==null).map(raw=>JSON.parse(raw));
+            if (game==='sort' ? validUnclearedSortLegacy(records) : validUnclearedBoardLegacy(game,records)) continue;
+          } catch (_) {}
+        }
         if ((game==='sum' || game==='path') && (key===`kihamda-daily-${game}` || key===`kihamda-daily-${game}-previous`)) {
           const base=`kihamda-daily-${game}`;
           const parsed=parsers[game](game,[localStorage.getItem(base),localStorage.getItem(`${base}-previous`)]);
@@ -3668,6 +3675,8 @@ async function findUntouchedDaily() {
         let validPast=false;
         if (game==='swap' && key==='swap') validPast=validUnclearedSwapLegacy(records);
         else if (game==='balance' && key==='balance') validPast=validUnclearedBalanceLegacy(records);
+        else if (game==='sort' && key==='sort') validPast=validUnclearedSortLegacy(records);
+        else if (['lights','circuit','garden'].includes(game) && key===game) validPast=validUnclearedBoardLegacy(game,records);
         else if (parser && Array.isArray(records) && records.length<=2) {
           const parsed=parser(key, [records[0]===undefined?null:JSON.stringify(records[0]), records[1]===undefined?null:JSON.stringify(records[1])]);
           validPast=eligibleProgress(game, key, parsed);

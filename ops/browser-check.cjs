@@ -90,7 +90,9 @@ const server = http.createServer((req, res) => {
       for(const index of selection){await p.locator('#board button').nth(index).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       await p.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));
       await p.locator('#share-result').click();
-      const shared=await p.evaluate(()=>window.shared.text);
+      const sharedData=await p.evaluate(()=>window.shared);
+      assert(sharedData.url.startsWith('https://game.kihamda.net/play-sum.html?'));
+      const shared=`${sharedData.text}\n${sharedData.url}`;
       assert(shared.includes('進捗（🟩 = 1手）\n🟩🟩🟩⬜⬜'));
       const xUrl=new URL(await p.locator('#share-x').getAttribute('href'));
       assert.equal(xUrl.origin,'https://twitter.com');
