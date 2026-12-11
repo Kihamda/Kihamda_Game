@@ -1,4 +1,5 @@
 # Local preview & verification outputs
+/node_modules/
 /preview/
 /artifacts/
 /.tmp-preview/

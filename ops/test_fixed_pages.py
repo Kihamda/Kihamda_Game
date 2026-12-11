@@ -30,7 +30,7 @@ class FixedPageTest(unittest.TestCase):
         pages = fixed_pages(site, 'a' * 40)
         for name, page in pages.items():
             game = name[5:-5]
-            script = (f'game-{game}.js' if game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES) else
+            script = (f'game-{game}.js' if game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES, 'slide') else
                       'game-non-daily.js' if game in NON_DAILY_GAMES else
                       'game-no-shift.js')
             self.assertIn(f'/{script}'.encode(), page)
@@ -41,7 +41,7 @@ class FixedPageTest(unittest.TestCase):
                 self.assertIn(b'/swap-five.js', page)
             else:
                 self.assertNotIn(b'/swap-five.js', page)
-        for selected in (None, *ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES, 'non-daily', 'daily'):
+        for selected in (None, *ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES, 'slide', 'non-daily', 'daily'):
             script = fixed_game_script(site, selected)
             first, storage, tail, shared = fixed_game_chunks(site, selected)
             self.assertEqual(first + storage + tail + shared, script)
@@ -52,10 +52,10 @@ class FixedPageTest(unittest.TestCase):
                 self.assertIn(marker + (b'(()=>{' if game == selected else b'null;'), script)
             for name in ('gardenLevels', 'sumLevels', 'pathLevels'):
                 self.assertIn(f'{name}='.encode() + (b'{' if selected is None or name == f'{selected}Levels' else b'null'), script)
-            if selected == 'non-daily' or selected in ISOLATED_GAMES:
+            if selected in ('non-daily', 'slide') or selected in ISOLATED_GAMES:
                 self.assertIn(b'const sortTrialBoards=null;', script)
                 self.assertIn(b'const lightsBoards=null;', script)
-                self.assertIn(b'const slideCandidates=' + (b'null;' if selected in ISOLATED_GAMES else b'{'), script)
+                self.assertIn(b'const slideCandidates=' + (b'{' if selected == 'slide' else b'null;'), script)
                 for name in ('circuitRecoveryModules', 'lightsRecoveryModules', 'gardenRecoveryModules',
                              'pathRecoveryModules', 'recoveryModules', 'sortRecoveryModules'):
                     self.assertIn(f'const {name}=null;'.encode(), script)

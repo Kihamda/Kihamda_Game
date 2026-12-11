@@ -222,7 +222,7 @@ def recovery_bundle(site):
 def fixed_game_script(site, selected=None):
     """Keep only the isolated model selected by a fixed game page."""
     source = (site / 'game.js').read_text(encoding='utf-8')
-    if selected is not None and selected not in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES, 'non-daily', 'daily'):
+    if selected is not None and selected not in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES, 'slide', 'non-daily', 'daily'):
         raise ValueError('Unknown isolated game')
     for game in ISOLATED_GAMES:
         if game == selected:
@@ -235,10 +235,9 @@ def fixed_game_script(site, selected=None):
         _, after = rest.split(end, 1)
         source = before + f'const {game}Five=null;\n' + end + after
     # Fixed pages never enter another game's slide or lights board.
-    if selected == 'non-daily' or selected in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
-        # The shared non-daily script retains slide puzzles for its slide page.
+    if selected in ('non-daily', 'slide') or selected in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
         unused_data = [] if selected == 'lights' else ['lightsBoards']
-        if selected != 'non-daily':
+        if selected != 'slide':
             unused_data.append('slideCandidates')
         for name in unused_data:
             marker = f'const {name}='
@@ -250,7 +249,7 @@ def fixed_game_script(site, selected=None):
                 raise ValueError(f'Invalid {name} data')
             source = source[:start] + 'null' + source[start + length:]
     # Other daily games load sort data only for post-clear recommendations.
-    if selected == 'non-daily' or selected in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
+    if selected in ('non-daily', 'slide') or selected in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
         marker = 'const sortTrialBoards='
         if source.count(marker) != 1:
             raise ValueError('Cannot isolate sort trial data')
@@ -263,7 +262,7 @@ def fixed_game_script(site, selected=None):
         if selected in (*DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
             source = source.replace(marker, 'let sortTrialBoards=', 1)
     # Non-daily pages do not inspect daily records or offer recommendations.
-    if selected == 'non-daily' or selected in ISOLATED_GAMES:
+    if selected in ('non-daily', 'slide') or selected in ISOLATED_GAMES:
         for name in ('circuitRecoveryModules', 'lightsRecoveryModules',
                      'gardenRecoveryModules', 'pathRecoveryModules',
                      'recoveryModules', 'sortRecoveryModules'):
@@ -318,12 +317,47 @@ function loadSortData() {
         if source.count(marker) != 1:
             raise ValueError('Cannot insert recovery loader')
         source = source.replace(marker, loader + marker, 1)
-        marker = '  try {\n    if (!gardenLevels || !sumLevels || !pathLevels) {'
+        marker = '    if (!candidates.length) return null;\n    if (!gardenLevels || !sumLevels || !pathLevels) {'
         if source.count(marker) != 1:
             raise ValueError('Cannot defer recovery loading')
-        source = source.replace(marker, '''  try {
-    await Promise.all([loadDailyRecovery(), loadSortData()]);
+        source = source.replace(marker, '''    if (!candidates.length) return null;
+    await loadDailyRecovery();
     if (!gardenLevels || !sumLevels || !pathLevels) {''', 1)
+        old_levels = '''    if (!gardenLevels || !sumLevels || !pathLevels) {
+      if (!dailyAssetBase) throw Error('daily data path unavailable');
+      dailyLevelsLoading ||= Promise.all([gardenLevels,sumLevels,pathLevels].map(async (levels,index) => {
+        if (levels) return levels;
+        const game=['garden','sum','path'][index];
+        const response=await fetch(new URL(`${game}-levels.json`,dailyAssetBase));
+        if (!response.ok) throw Error('daily data unavailable');
+        return response.json();
+      })).then(([garden,sum,path])=>{gardenLevels ||= garden;sumLevels ||= sum;pathLevels ||= path;})
+        .catch(error=>{dailyLevelsLoading=null;throw error});
+      await dailyLevelsLoading;
+    }'''
+        new_levels = '''    const neededLevels = ['garden','sum','path'].filter(game => candidates.includes(game));
+    dailyLevelsLoading ||= {};
+    await Promise.all(neededLevels.map(game => {
+      if (({garden:gardenLevels,sum:sumLevels,path:pathLevels})[game]) return;
+      if (!dailyAssetBase) throw Error('daily data path unavailable');
+      dailyLevelsLoading[game] ||= fetch(new URL(`${game}-levels.json`,dailyAssetBase))
+        .then(response => {
+          if (!response.ok) throw Error('daily data unavailable');
+          return response.json();
+        }).then(levels => {
+          if (game === 'garden') gardenLevels ||= levels;
+          else if (game === 'sum') sumLevels ||= levels;
+          else pathLevels ||= levels;
+        }).catch(error => { delete dailyLevelsLoading[game]; throw error; });
+      return dailyLevelsLoading[game];
+    }));'''
+        if source.count(old_levels) != 1:
+            raise ValueError('Cannot defer unused daily data')
+        source = source.replace(old_levels, new_levels, 1)
+        marker = "    const parsers = {\n      circuit: circuitRecoveryModules.createParser(),"
+        if source.count(marker) != 1:
+            raise ValueError('Cannot defer sort data loading')
+        source = source.replace(marker, "    if (candidates.includes('sort')) await loadSortData();\n" + marker, 1)
     # The selected game retains its own data; recommendation loads missing data
     # from the same immutable release only after a daily clear.
     if selected is not None:
@@ -390,7 +424,7 @@ def fixed_pages(site, release, measurement_id=''):
                             f'<p id="instructions">{instructions}</p><noscript><p>このゲームはJavaScriptを使います。</p></noscript>')
         for name in ('style.css', 'catalog.js', 'swap-five.js', 'game.js'):
             page = page.replace(f'"{name}"', f'"/kg-releases/{release}/{name}"')
-        script = (f'game-{game}.js' if game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES) else
+        script = (f'game-{game}.js' if game in (*ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES, 'slide') else
                   'game-non-daily.js' if game in NON_DAILY_GAMES else
                   'game-no-shift.js')
         page = page.replace(f'/kg-releases/{release}/game.js', f'/kg-releases/{release}/{script}')

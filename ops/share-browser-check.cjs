@@ -35,6 +35,31 @@ async function solve(page,game,partial=false){
   await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
   try{
     const origin=`http://127.0.0.1:${server.address().port}`,context=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),page=await context.newPage();
+    if(!process.env.CHECK_GENERATED_ANALYTICS){
+      const shareContext=await browser.newContext({permissions:['clipboard-read','clipboard-write']});
+      await shareContext.addInitScript(()=>Object.defineProperty(navigator,'share',{value:async data=>{window.sharedData=data}}));
+      const sharedPage=await shareContext.newPage();
+      await sharedPage.clock.install({time:new Date('2026-10-27T03:00:00Z')});
+      await sharedPage.goto(gameUrl(origin,'garden'));await solve(sharedPage,'garden');
+      await sharedPage.locator('#copy-result').click();await sharedPage.locator('#copy-feedback').waitFor({state:'visible'});
+      const copied=(await sharedPage.evaluate(()=>navigator.clipboard.readText())).replace(/\r\n/g,'\n');
+      await sharedPage.locator('#share-result').click();
+      const data=await sharedPage.evaluate(()=>window.sharedData);
+      assert.equal(`${data.text}\n${data.url}`,copied,'native share and clipboard contain the same result');
+      assert.match(data.url,/^https:\/\/game\.kihamda\.net\/play-garden\.html\?/);
+      assert.equal(new URL(data.url).searchParams.get('date'),'2026-10-27');
+      assert.equal(new URL(await sharedPage.locator('#share-x').getAttribute('href')).searchParams.get('text'),copied);
+      await shareContext.close();console.log('Native share sends result and challenge URL as separate fields');
+      const deniedContext=await browser.newContext();
+      await deniedContext.addInitScript(()=>{Object.defineProperty(navigator,'share',{value:async()=>{throw new Error('share failed')}});Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copiedText=text}}})});
+      const deniedPage=await deniedContext.newPage();
+      await deniedPage.clock.install({time:new Date('2026-10-27T03:00:00Z')});
+      await deniedPage.goto(gameUrl(origin,'garden'));await solve(deniedPage,'garden');await deniedPage.locator('#share-result').click();
+      await deniedPage.locator('#copy-feedback').waitFor({state:'visible'});
+      assert.equal((await deniedPage.evaluate(()=>window.copiedText)).replace(/\r\n/g,'\n'),copied,'failed native sharing falls back to copying the full result');
+      await deniedContext.close();
+      if(process.env.CHECK_SHARE_PAYLOAD){await context.close();return}
+    }
     if(!process.env.CHECK_GENERATED_ANALYTICS&&!process.env.CHECK_DAILY_RECOMMENDATION_ONLY){
       for(const difficulty of ['easy','normal','hard','oni','kiwami']){
         const sender=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await sender.newPage();
@@ -88,10 +113,11 @@ async function solve(page,game,partial=false){
       }
       assert.match(await p.locator('#status').textContent(),/クリア|正解/);
       const expected={swap:'balance',balance:'circuit',circuit:'garden',sort:'swap'}[game],titles={swap:'たし算スワップ',balance:'くらべて順番',circuit:'くるくる回路',garden:'かずの花壇',sort:'いろわけボトル'};
-      await p.waitForFunction(expected=>document.querySelector('.next-daily a')?.dataset.game===expected,expected,{timeout:10000});
+      await p.waitForFunction(expected=>document.querySelector('.next-daily a')?.dataset.game===expected && document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'),expected,{timeout:10000});
       if(process.env.SITE_DIR)assert.equal(sortDataRequests.length,game==='sort'?0:1,`${game}: sort data loads only for recommendation`);
       assert(await p.getByText('日替わりパズルは明日も新しい問題で遊べるよ。').isVisible());assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await p.locator('.next-daily a').click();await p.waitForFunction(title=>document.querySelector('#title')?.textContent.includes(title),titles[expected]);
+      if(game==='circuit') await p.evaluate(()=>localStorage.removeItem('kihamda-daily-clear-v1-circuit-2026-10-30'));
       await p.goto(origin+'/index.html');await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 2 / 8 クリア'));
       assert(await p.getByRole('link',{name:new RegExp(titles[game]+'.*クリア済み')}).isVisible());
       await session.close();console.log(`${width}px: ${game} clear, saved home summary and recommendation passed`);
@@ -120,7 +146,125 @@ async function solve(page,game,partial=false){
       assert(await p.getByRole('link',{name:{garden:/かずの花壇.*クリア済み/,lights:/ひかりのスイッチ.*クリア済み/,sum:/ぴったり3枚.*クリア済み/,path:/道つなぎ.*クリア済み/}[game]}).isVisible());
       await session.close();console.log(`${width}px: ${game} clear, saved home summary and recommendation passed${game==='garden'?' with stalled database listing':''}`);
     }
+      {
+        const session=await browser.newContext(),p=await session.newPage();
+        await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+        await p.goto(gameUrl(origin,'swap')+(process.env.SITE_DIR?'?':'&')+'mode=daily');
+        const results=await p.evaluate(async()=>{
+          const date=todayInTokyo(), games=['balance','circuit','lights','garden','sum','path','sort'];
+          const puzzle=generateCircuitPuzzle(...date.split('-').map(Number)), mask=generateLegacyGarden(date);
+          const garden=Array.from({length:16},(_,i)=>Boolean(mask&(1<<i)));
+          const initial=generateDailySortPuzzle(...date.split('-').map(Number));
+          const queue=[[initial,[]]],seen=new Set([JSON.stringify(initial)]);let solution;
+          for(let i=0;i<queue.length;i++){
+            const [tubes,actions]=queue[i];
+            if(tubes.every(t=>!t.length||t.length===3&&t.every(c=>c===t[0]))){solution=actions;break}
+            for(let from=0;from<4;from++)for(let to=0;to<4;to++){
+              if(from===to||!tubes[from].length||tubes[to].length===3||tubes[to].length&&tubes[to].at(-1)!==tubes[from].at(-1))continue;
+              const next=tubes.map(t=>[...t]);next[to].push(next[from].pop());const key=JSON.stringify(next);
+              if(!seen.has(key)){seen.add(key);queue.push([next,[...actions,[from,to]]])}
+            }
+          }
+          const fixtures={
+            circuit:[{date,turns:puzzle.turns,moves:0},{date,turns:Array(9).fill(0),moves:9}],
+            lights:[{date,cells:[true,...Array(15).fill(false)],moves:1},{date,cells:Array(16).fill(false),moves:1}],
+            garden:[{date,cells:garden.map((v,i)=>i===0?!v:v),moves:1},{date,cells:garden,moves:16}],
+            sort:[{date,actions:[]},{date,actions:solution}]
+          };
+          const sumPuzzle=generateSumPuzzle(...date.split('-').map(Number));
+          let selection;
+          for(let a=0;a<9;a++)for(let b=a+1;b<9;b++)for(let c=b+1;c<9;c++)
+            if(sumPuzzle.values[a]+sumPuzzle.values[b]+sumPuzzle.values[c]===sumPuzzle.target) selection=[a,b,c];
+          const homeFixtures={
+            swap:{date,values:generateDailySwap(date).goal,moves:9},
+            balance:{date,pairs:[],answer:generateDailyBalance(date),count:0,finished:true},
+            sum:{date,cells:Array.from({length:9},(_,i)=>selection.includes(i)),moves:3},
+            path:{date,route:generatePathPuzzle(...date.split('-').map(Number)).solution,moves:15}
+          };
+          const db=await openDailyDatabase();
+          const write=(key,value)=>new Promise((resolve,reject)=>{const tx=db.transaction('games','readwrite');if(value===undefined)tx.objectStore('games').delete(key);else tx.objectStore('games').put(value,key);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});
+          const read=key=>new Promise((resolve,reject)=>{const tx=db.transaction('games','readonly'),req=tx.objectStore('games').get(key);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
+          const results=[];
+          for(const [game,[active,solved]] of Object.entries(fixtures)){
+            localStorage.clear();for(const other of games.filter(item=>item!==game))localStorage.setItem(`kihamda-daily-${other}-invalid`,'invalid');
+            const check=async records=>{await write(game,records);const result=await findUntouchedDaily();return {result,preserved:JSON.stringify(await read(game))===JSON.stringify(records)}};
+            results.push({game,active:await check([active]),solved:await check([solved]),invalid:await check([{...active,date:'invalid'}]),duplicate:await check([active,active])});
+            await write(game,undefined);
+          }
+          db.close();return {results,solved:!!solution,fixtures:{...homeFixtures,...Object.fromEntries(Object.entries(fixtures).map(([game,records])=>[game,records[1]]))}};
+        });
+        assert(results.solved);
+        for(const {game,active,solved,invalid,duplicate} of results.results){
+          assert.equal(active.result,game,`${game} legacy IndexedDB unfinished`);
+          for(const value of [solved,invalid,duplicate])assert.notEqual(value.result,game,`${game} legacy IndexedDB cleared or invalid`);
+          for(const value of [active,solved,invalid,duplicate])assert(value.preserved,`${game} legacy IndexedDB unchanged`);
+        }
+        for(const source of ['localStorage','indexedDB']) {
+          await p.evaluate(async({source,fixtures})=>{
+            localStorage.clear();
+            localStorage.setItem('kihamda-daily-clear-v1-swap-2026-10-29','1');
+            if(source==='localStorage') for(const [game,record] of Object.entries(fixtures)) localStorage.setItem(`kihamda-daily-${game}`,JSON.stringify(record));
+            else {
+              const db=await openDailyDatabase();
+              await new Promise((resolve,reject)=>{const tx=db.transaction('games','readwrite');for(const [game,record] of Object.entries(fixtures))tx.objectStore('games').put([record],game);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});
+              db.close();
+            }
+          },{source,fixtures:results.fixtures});
+          await p.goto(origin+'/index.html');
+          await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.includes('今日 8 / 8 クリア　連続クリア 2日'));
+          for(const title of ['たし算スワップ','くらべて順番','くるくる回路','ひかりのスイッチ','かずの花壇','ぴったり3枚','まいにち道つなぎ','いろわけボトル']) assert(await p.getByRole('link',{name:new RegExp(title+'.*クリア済み')}).isVisible());
+          assert.deepEqual(await p.evaluate(async({source,fixtures})=>{
+            if(source==='localStorage')return Object.fromEntries(Object.keys(fixtures).map(game=>[game,JSON.parse(localStorage.getItem(`kihamda-daily-${game}`))]));
+            const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('kihamda-games-daily');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
+            const entries=await Promise.all(Object.keys(fixtures).map(game=>new Promise((resolve,reject)=>{const req=db.transaction('games','readonly').objectStore('games').get(game);req.onsuccess=()=>resolve([game,req.result[0]]);req.onerror=()=>reject(req.error)})));
+            db.close();return Object.fromEntries(entries);
+          },{source,fixtures:results.fixtures}),results.fixtures,`${source}: legacy records preserved`);
+          if(source==='localStorage') await p.goto(gameUrl(origin,'swap')+(process.env.SITE_DIR?'?':'&')+'mode=daily');
+        }
+        await session.close();console.log('Legacy recommendation and home summary preserve saved records');
+      }
       if(process.env.SITE_DIR){
+        {
+          const session=await browser.newContext(),p=await session.newPage(),requests=[];
+          await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+          await session.addInitScript(()=>{
+            for(const game of ['swap','balance','circuit','lights','garden','sum','sort'])
+              localStorage.setItem(`kihamda-daily-clear-v1-${game}-2026-10-30`,'1');
+          });
+          p.on('request',request=>{if(/\/(daily-recovery\.js|(?:garden|sum|path|sort)-levels\.json)$/.test(new URL(request.url()).pathname))requests.push(request.url())});
+          await p.goto(gameUrl(origin,'path')+'?difficulty=easy');await solve(p,'path');
+          assert.equal(await p.evaluate(()=>findUntouchedDaily()),null);
+          assert.deepEqual(requests,[],'all other daily games cleared: recommendation needs no recovery assets');
+          await session.close();console.log('fixed recommendation: all cleared skips recovery assets');
+        }
+        {
+          const session=await browser.newContext(),p=await session.newPage(),requests=[];
+          await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+          await session.addInitScript(()=>{
+            for(const game of ['swap','balance','circuit','lights','garden','sort'])
+              localStorage.setItem(`kihamda-daily-clear-v1-${game}-2026-10-30`,'1');
+          });
+          p.on('request',request=>{const name=new URL(request.url()).pathname.split('/').pop();if(/^(garden|sum|path|sort)-levels\.json$/.test(name))requests.push(name)});
+          await p.goto(gameUrl(origin,'path')+'?difficulty=easy');await solve(p,'path');
+          await p.waitForFunction(()=>document.querySelector('.next-daily a')?.dataset.game==='sum');
+          assert.deepEqual(requests,['sum-levels.json'],'only the remaining candidate requires its problem data');
+          await session.close();console.log('fixed recommendation: only remaining candidate data is loaded');
+        }
+        {
+          const session=await browser.newContext(),p=await session.newPage();let requests=0;
+          await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+          await session.addInitScript(()=>{
+            for(const game of ['swap','balance','circuit','lights','garden','sort'])
+              localStorage.setItem(`kihamda-daily-clear-v1-${game}-2026-10-30`,'1');
+          });
+          await p.route('**/sum-levels.json',route=>++requests===1?route.fulfill({status:503,body:'unavailable'}):route.continue());
+          await p.goto(gameUrl(origin,'path')+'?difficulty=easy');
+          await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+          assert.equal(await p.evaluate(()=>findUntouchedDaily()),null);
+          assert.equal(await p.evaluate(()=>findUntouchedDaily()),'sum');
+          assert.equal(requests,2,'failed candidate data is retried');
+          await session.close();console.log('fixed recommendation: candidate data retries after failure');
+        }
         for(const retry of [false,true]){
           const session=await browser.newContext(),p=await session.newPage();let requests=0;
           await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
@@ -131,6 +275,16 @@ async function solve(page,game,partial=false){
           assert.equal(requests,1,'concurrent lookups share one sort data request');
           if(retry){assert.equal(await p.evaluate(()=>findUntouchedDaily()),'sort');assert.equal(requests,2,'failed sort data request can be retried')}
           await session.close();console.log(`fixed recommendation: concurrent sort loading${retry?' and retry':''} passed`);
+        }
+        {
+          const session=await browser.newContext(),p=await session.newPage();let requests=0;
+          await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+          await session.addInitScript(()=>localStorage.setItem('kihamda-daily-clear-v1-sort-2026-10-30','1'));
+          await p.route('**/sort-levels.json',route=>{requests++;return route.abort()});
+          await p.goto(gameUrl(origin,'path')+'?difficulty=easy');await solve(p,'path');
+          await p.waitForFunction(()=>document.querySelector('.next-daily a')?.dataset.game==='swap' && document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'));
+          assert.equal(requests,0,'a cleared sort puzzle does not require sort data');
+          await session.close();console.log('fixed recommendation: cleared sort skips sort data');
         }
         for(const state of ['untouched','progress','cleared','sort-failure','recovery-failure']){
           const session=await browser.newContext(),p=await session.newPage();
@@ -184,6 +338,7 @@ async function solve(page,game,partial=false){
     }
     await page.clock.install({time:new Date('2026-10-27T03:00:00Z')});
     for(const game of ['lights','garden']){
+      console.log(`${game}: checking copy and challenge`);
       await page.goto(gameUrl(origin,game));
       await page.waitForFunction(()=>document.querySelectorAll('#board button').length&&!document.querySelector('#restart').disabled);
       const original=await page.evaluate(()=>({cells:[...document.querySelectorAll('#board button')].map(b=>[b.textContent,b.className,b.getAttribute('aria-label')]),clues:[...document.querySelectorAll('.garden-clue')].map(e=>e.textContent)}));
@@ -216,6 +371,7 @@ async function solve(page,game,partial=false){
       await recipient.close();
       await page.reload();if(['garden','lights'].includes(game))await page.waitForFunction(()=>document.querySelectorAll('#board button').length&&!document.querySelector('#restart').disabled);assert(await page.locator('#copy-result').isVisible());
       await page.locator('#restart').click();if(['garden','lights'].includes(game))await page.waitForFunction(()=>!document.querySelector('#restart').disabled);assert(await page.locator('#copy-result').isHidden());assert(await page.locator('#copy-feedback').isHidden());
+      console.log(`${game}: copy, challenge, reload and restart passed`);
     }
     await context.close();
     for(const game of ['swap','balance'])for(const width of [375,1280]){
@@ -321,6 +477,7 @@ async function solve(page,game,partial=false){
       await challenge.waitForFunction(()=>document.querySelector('#category').textContent==='今日のパズル 2026-10-31');
       assert.equal(new URL(challenge.url()).searchParams.has('date'),false);
       await recipient.close();await sender.close();
+      console.log(`${game} ${difficulty}: challenge sharing passed`);
     }
     for(const game of ['circuit','lights','garden','sort']) {
       const sender=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await sender.newPage();
@@ -346,12 +503,14 @@ async function solve(page,game,partial=false){
       const before=await q.evaluate(()=>JSON.stringify({...localStorage}));await finish(q);assert.match(await q.locator('#status').textContent(),/^クリア/);await q.locator('#copy-result').click();await q.locator('#copy-feedback').waitFor({state:'visible'});assert.equal((await q.evaluate(()=>navigator.clipboard.readText())).split('\n').at(-1),shared.toString());assert.equal(await q.evaluate(()=>JSON.stringify({...localStorage})),before);
       for(const date of ['2026-02-30','2026-11-01']){local.searchParams.set('date',date);await q.goto(local.toString());assert.match(await q.locator('#title').textContent(),/開けない/)}
       await recipient.close();await sender.close();
+      console.log(`${game}: legacy challenge sharing passed`);
     }
     const denied=await browser.newContext();await denied.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>Promise.reject(new Error('denied'))}}));const p=await denied.newPage();
     await p.goto(gameUrl(origin,'garden'));await solve(p,'garden');await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});assert.equal(await p.locator('#copy-feedback').textContent(),'コピーできなかったよ');
     const manual=p.getByRole('textbox',{name:'下の文章を選んでコピーしてね'});assert(await manual.isVisible());assert((await manual.inputValue()).includes('https://game.kihamda.net/play-garden.html'));assert(await manual.evaluate(el=>document.activeElement===el&&el.selectionStart===0&&el.selectionEnd===el.value.length));
     for(const width of [375,1280]){await p.setViewportSize({width,height:800});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));const rect=await manual.boundingBox();assert(rect&&rect.x>=0&&rect.x+rect.width<=width)}
     await p.locator('#restart').click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled);assert(await manual.isHidden());await denied.close();
+    console.log('Denied clipboard: manual copy and restart passed');
     const noDatabase=await browser.newContext({permissions:['clipboard-read','clipboard-write']});
     await noDatabase.addInitScript(()=>{indexedDB.open=()=>{throw new Error('database unavailable')}});
     const temporaryLights=await noDatabase.newPage();
@@ -371,6 +530,7 @@ async function solve(page,game,partial=false){
     await receivedLights.goto(localLights.toString());
     assert.deepEqual(await receivedLights.locator('#board').evaluate(el=>[...el.querySelectorAll('button')].map(b=>b.className)),originalLights);
     await recipient.close();await noDatabase.close();
+    console.log('Unavailable database: temporary lights challenge passed');
     const shareDenied=await browser.newContext();
     await shareDenied.addInitScript(()=>{Object.defineProperty(navigator,'share',{value:async()=>{throw new Error('share failed')}});Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('copy denied')}}})});
     const fallback=await shareDenied.newPage();await fallback.goto(gameUrl(origin,'garden'));await solve(fallback,'garden');
@@ -379,6 +539,7 @@ async function solve(page,game,partial=false){
     assert((await fallbackText.inputValue()).includes('https://game.kihamda.net/play-garden.html'));
     assert(await fallbackText.evaluate(el=>document.activeElement===el&&el.selectionStart===0&&el.selectionEnd===el.value.length));
     await shareDenied.close();
+    console.log('Denied native share and clipboard: manual copy passed');
     const movedFocus=await browser.newContext();
     await movedFocus.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>new Promise((resolve,reject)=>{window.failCopy=reject})}}));
     const focusPage=await movedFocus.newPage();await focusPage.goto(gameUrl(origin,'garden'));await solve(focusPage,'garden');
@@ -388,6 +549,7 @@ async function solve(page,game,partial=false){
     assert(await focusPage.locator('#restart').evaluate(el=>document.activeElement===el),'a delayed copy failure must not steal focus');
     assert((await focusManual.inputValue()).includes('https://game.kihamda.net/play-garden.html'));
     await movedFocus.close();
+    console.log('Delayed copy failure: focus preserved');
     const movedShareFocus=await browser.newContext();
     await movedShareFocus.addInitScript(()=>{Object.defineProperty(navigator,'share',{value:()=>new Promise((resolve,reject)=>{window.failShare=reject})});Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('denied')}}})});
     const shareFocusPage=await movedShareFocus.newPage();await shareFocusPage.goto(gameUrl(origin,'garden'));await solve(shareFocusPage,'garden');
@@ -396,6 +558,7 @@ async function solve(page,game,partial=false){
     await shareFocusPage.getByRole('textbox',{name:'下の文章を選んでコピーしてね'}).waitFor({state:'visible'});
     assert(await shareFocusPage.locator('#restart').evaluate(el=>document.activeElement===el),'a delayed share failure must not steal focus');
     await movedShareFocus.close();
+    console.log('Delayed share failure: focus preserved');
     const delayedShare=await browser.newContext();
     await delayedShare.addInitScript(()=>{let copies=0;Object.defineProperty(navigator,'share',{value:()=>new Promise((resolve,reject)=>{window.failShare=reject})});Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>++copies===1?Promise.resolve():Promise.reject(new Error('unexpected fallback'))}})});
     const delayedPage=await delayedShare.newPage();await delayedPage.goto(gameUrl(origin,'garden'));await solve(delayedPage,'garden');
@@ -419,6 +582,7 @@ async function solve(page,game,partial=false){
     await pending.evaluate(()=>window.finishCopy());await pending.waitForTimeout(50);
     assert(await pending.locator('#copy-feedback').isHidden(),'old copy result should not appear after restart');
     await slow.close();
+    console.log('Overlapping copy and share attempts passed');
     const analytics=await browser.newContext();
     await analytics.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args);Object.defineProperty(navigator,'share',{value:async()=>{throw new Error('failed')}});Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{}}})});
     const tracked=await analytics.newPage();await tracked.goto(gameUrl(origin,'garden'));await solve(tracked,'garden');
