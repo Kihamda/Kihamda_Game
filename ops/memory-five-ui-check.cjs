@@ -25,4 +25,19 @@ function pairsFor(mode,cards){
     await page.locator('#restart').click();assert((await page.locator('#status').textContent()).includes('0組'));
   }
   assert.deepEqual(errors,[]);console.log(`${width}x${height}: five levels, solutions, undo, timer switch, keyboard and touch passed`);await page.close();
-}}finally{await browser.close();server.close()}})().catch(e=>{console.error(e);server.close();process.exitCode=1});
+}
+for(const width of [375,1280])for(const target of ['recall', 'mirror']){
+  const page=await browser.newPage({viewport:{width,height:800}}),key='kihamda-memory-easy-v2';
+  await page.addInitScript(key=>{Math.random=()=>0;const get=Storage.prototype.getItem,set=Storage.prototype.setItem;window.blockRead=false;window.originalGet=()=>get.call(localStorage,key);window.writeCount=0;Storage.prototype.getItem=function(k){if(k===key&&window.blockRead)throw Error('read denied');return get.call(this,k)};Storage.prototype.setItem=function(k,v){if(k===key)window.writeCount++;return set.call(this,k,v)}},key);
+  await page.goto(`http://127.0.0.1:${server.address().port}${process.env.SITE_DIR?'/play-memory.html':'/game.html?game=memory'}`);
+  await page.locator('.memory-modes [data-difficulty=easy]').click();await page.locator('#restart').click();
+  const saved=await page.evaluate(()=>window.originalGet());assert(saved);await page.evaluate(()=>{window.writeCount=0;window.blockRead=true});
+  {const cards=await page.evaluate(()=>memoryStates.easy.cards);for(const [a,b] of pairsFor('easy',cards)){await page.locator('#board button').nth(a).click();await page.locator('#board button').nth(b).click()}}
+  assert.match(await page.locator('#status').textContent(),/クリア/);assert.match(await page.locator('#record').textContent(),/保存できない/);
+  await page.evaluate(()=>window.blockRead=false);await page.locator('#restart').click();assert.equal(await page.evaluate(()=>window.writeCount),0);assert.equal(await page.evaluate(()=>window.originalGet()),saved);
+  {const cards=await page.evaluate(()=>memoryStates.easy.cards);for(const [a,b] of pairsFor('easy',cards)){await page.locator('#board button').nth(a).click();await page.locator('#board button').nth(b).click()}}
+  assert(await page.locator('.next-games').isVisible());assert.equal(await page.locator('.next-games-links:not(.next-daily) a').count(),2);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.locator(`.next-games-links:not(.next-daily) a[data-game="${target}"]`).click();await page.waitForFunction(game=>document.body.dataset.game===game||new URLSearchParams(location.search).get('game')===game,target);await page.waitForSelector('#board button');await page.close();
+}
+console.log('memory: read failure preserves progress and both result links work at 375/1280');
+}finally{await browser.close();server.close()}})().catch(e=>{console.error(e);server.close();process.exitCode=1});

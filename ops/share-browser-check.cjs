@@ -107,6 +107,19 @@ async function solve(page,game,partial=false){
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await p.close();
     }
+    for(const width of [375,1280]){
+      const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage(),other=await session.newPage();
+      await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      await p.goto(gameUrl(origin,'garden'));await solve(p,'garden');
+      await p.waitForFunction(()=>document.querySelector('.next-daily a')?.dataset.game==='sum' && document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'));
+      await other.goto(origin+'/index.html');
+      await other.evaluate(()=>localStorage.setItem('kihamda-daily-clear-v1-sum-2026-10-30','1'));
+      await p.waitForFunction(()=>document.querySelector('.next-daily a')?.dataset.game==='path' && document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'));
+      await other.evaluate(()=>localStorage.removeItem('kihamda-daily-clear-v1-sum-2026-10-30'));
+      await p.waitForFunction(()=>document.querySelector('.next-daily a')?.dataset.game==='sum' && document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'));
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await session.close();console.log(`${width}px: recommendation refreshes after another tab changes completion`);
+    }
     for(const game of ['swap','balance','circuit','sort'])for(const width of [375,1280]){
       const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
       console.log(`${width}px: checking ${game} recommendation`);

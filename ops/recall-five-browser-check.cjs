@@ -27,5 +27,14 @@ function solve(mode,values){
  const denied=await browser.newPage();await denied.addInitScript(()=>{Object.defineProperty(Storage.prototype,'getItem',{value(){throw Error('denied')}});Object.defineProperty(Storage.prototype,'setItem',{value(){throw Error('denied')}})});await denied.goto(url);await denied.locator('[data-difficulty=easy]').click();
  for(let round=0;round<2;round++){const values=(await denied.locator('#status').textContent()).split('：')[1].split('・').map(name=>names.indexOf(name));await denied.locator('.recall-ready').click();for(const i of solve('easy',values))await denied.locator('#board button:not(.recall-ready)').nth(i).click()}
  assert((await denied.locator('#status').textContent()).includes('クリア'));assert((await denied.locator('#record').textContent()).includes('保存できなかった'));await denied.close();
+ for(const width of [375,1280])for(const target of ['memory','order']){
+  const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
+  await p.addInitScript(()=>{const get=Storage.prototype.getItem;Storage.prototype.getItem=function(key){if(key.startsWith('kihamda-recall-v2-'))throw Error('read denied');return get.call(this,key)};const set=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(key.startsWith('kihamda-recall-v2-'))window.recordWrites=(window.recordWrites||0)+1;return set.call(this,key,value)}});
+  await p.goto(url);await p.locator('[data-difficulty=easy]').click();assert.match(await p.locator('#record').textContent(),/読み込めない/);
+  for(let round=0;round<2;round++){const values=(await p.locator('#status').textContent()).split('：')[1].split('・').map(name=>names.indexOf(name));await p.locator('.recall-ready').click();for(const i of solve('easy',values))await p.locator('#board button:not(.recall-ready)').nth(i).click()}
+  assert.match(await p.locator('#record').textContent(),/保存できなかった/);assert.equal(await p.evaluate(()=>window.recordWrites||0),0);
+  const links=p.locator('.next-games-links:not(.next-daily) a');assert.equal(await links.count(),2);assert(await p.locator('.next-games').isVisible());assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await p.locator(`.next-games-links:not(.next-daily) a[data-game="${target}"]`).click();await p.waitForFunction(game=>document.body.dataset.game===game||new URLSearchParams(location.search).get('game')===game,target);await p.waitForSelector('#board button');await session.close();
+ }
  console.log('All levels, retries, independent scores, keyboard replay and viewport sizes passed');
  }finally{await browser.close();server.close()}})().catch(e=>{console.error(e);server.close();process.exitCode=1});

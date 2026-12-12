@@ -39,6 +39,14 @@ const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+new 
   for(const size of [{width:320,height:480},{width:568,height:320},{width:1280,height:800}]){
    await page.setViewportSize(size);for(const mode of ['easy','normal','hard','oni','kiwami']){await select(mode);const geometry=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,width:innerWidth,buttons:[...document.querySelectorAll('.timing-modes button,#board button')].map(b=>{const r=b.getBoundingClientRect();return [r.width,r.height]})}));assert(geometry.scroll<=geometry.width,JSON.stringify({size,mode,geometry}));assert(geometry.buttons.every(([w,h])=>w>=44&&h>=44),JSON.stringify({size,mode,geometry}))}
   }
-  console.log('Five levels: progress, independent records, best preservation, dynamic challenges, copy, cancellation, keyboard and three viewports passed');
+  for(const width of [375,1280])for(const target of ['order','dodge']){
+   const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
+   await p.addInitScript(()=>{window.testTime=100;Object.defineProperty(performance,'now',{value:()=>window.testTime});const get=Storage.prototype.getItem;Storage.prototype.getItem=function(key){if(key.startsWith('kihamda-timing-v2-'))throw Error('read denied');return get.call(this,key)};const set=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(key.startsWith('kihamda-timing-v2-'))window.recordWrites=(window.recordWrites||0)+1;return set.call(this,key,value)}});
+   await p.goto(`http://127.0.0.1:${server.address().port}/${process.env.SITE_DIR?'play-timing.html':'game.html?game=timing'}`);assert.match(await p.locator('#record').textContent(),/読み込めない/);
+   await p.locator('#board button').click();await p.evaluate(()=>window.testTime+=5000);await p.locator('#board button').click();assert.match(await p.locator('#record').textContent(),/保存できなかった/);assert.equal(await p.evaluate(()=>window.recordWrites||0),0);
+   const links=p.locator('.next-games-links:not(.next-daily) a');assert.equal(await links.count(),2);assert(await p.locator('.next-games').isVisible());assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   await p.locator(`.next-games-links:not(.next-daily) a[data-game="${target}"]`).click();await p.waitForFunction(game=>document.body.dataset.game===game||new URLSearchParams(location.search).get('game')===game,target);await p.waitForSelector('#board button');await session.close();
+  }
+  console.log('Five levels, records, storage read failure, result links and viewports passed');
  } finally {await browser.close();server.close()}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1});

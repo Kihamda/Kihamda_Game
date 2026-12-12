@@ -36,5 +36,20 @@ function solve(start,size){const goal=size===2?'1230':'123456780',q=[start],seen
       await page.locator('#restart').click();assert(!(await page.locator('#status').textContent()).includes('クリア'));
     }
     console.log(`${width}x${height}: five levels, solution, undo, keyboard, touch and switch passed`);await page.close();
-  }}finally{await browser.close();server.close()}
+  }
+for(const width of [375,1280])for(const target of ['shift', 'sort']){
+  const page=await browser.newPage({viewport:{width,height:800}}),key='kihamda-slide-easy-v2';
+  await page.addInitScript(key=>{Math.random=()=>0;const get=Storage.prototype.getItem,set=Storage.prototype.setItem;window.blockRead=false;window.originalGet=()=>get.call(localStorage,key);window.writeCount=0;Storage.prototype.getItem=function(k){if(k===key&&window.blockRead)throw Error('read denied');return get.call(this,k)};Storage.prototype.setItem=function(k,v){if(k===key)window.writeCount++;return set.call(this,k,v)}},key);
+  await page.goto(`http://127.0.0.1:${server.address().port}${process.env.SITE_DIR?'/play-slide.html':'/game.html?game=slide'}`);
+  await page.locator('.slide-modes [data-difficulty=easy]').click();await page.locator('#restart').click();
+  const saved=await page.evaluate(()=>window.originalGet());assert(saved);await page.evaluate(()=>{window.writeCount=0;window.blockRead=true});
+  {const cells=page.locator('#board button'),board=async()=>(await cells.allTextContents()).map(x=>x||'0').join('');for(const tile of solve(await board(),2))await cells.nth((await board()).indexOf(tile)).click()}
+  assert.match(await page.locator('#status').textContent(),/クリア/);assert.match(await page.locator('#record').textContent(),/保存できない/);
+  await page.evaluate(()=>window.blockRead=false);await page.locator('#restart').click();assert.equal(await page.evaluate(()=>window.writeCount),0);assert.equal(await page.evaluate(()=>window.originalGet()),saved);
+  {const cells=page.locator('#board button'),board=async()=>(await cells.allTextContents()).map(x=>x||'0').join('');for(const tile of solve(await board(),2))await cells.nth((await board()).indexOf(tile)).click()}
+  assert(await page.locator('.next-games').isVisible());assert.equal(await page.locator('.next-games-links:not(.next-daily) a').count(),2);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.locator(`.next-games-links:not(.next-daily) a[data-game="${target}"]`).click();await page.waitForFunction(game=>document.body.dataset.game===game||new URLSearchParams(location.search).get('game')===game,target);await page.waitForSelector('#board button');await page.close();
+}
+console.log('slide: read failure preserves progress and both result links work at 375/1280');
+}finally{await browser.close();server.close()}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1});
