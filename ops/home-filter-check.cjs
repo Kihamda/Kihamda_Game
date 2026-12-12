@@ -12,6 +12,22 @@ for(const width of [320,375,1280]){
  await filters.getByRole('button',{name:'記憶',exact:true}).tap();assert(await p.locator('.card').filter({hasText:'ぎゃくからメモリー'}).isVisible());assert(await p.locator('.card').filter({hasText:'5秒ぴったり'}).isHidden());assert.deepEqual(errors,[]);await c.close();console.log(`${width}px: filter categories, keyboard, touch and layout passed`);
 }
 {
+ const c=await b.newContext({viewport:{width:375,height:667}}),p=await c.newPage(),other=await c.newPage();
+ for(const page of [p,other])await page.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+ await c.addInitScript(()=>localStorage.setItem('kihamda-daily-clear-v1-lights-2026-10-29','1'));
+ await p.goto(url);await other.goto(url);
+ const summary=p.getByRole('status').filter({hasText:'連続クリア'});
+ await summary.waitFor();assert.equal(await summary.textContent(),'今日 0 / 8 クリア　連続クリア 1日（昨日まで）');
+ assert.equal(await summary.getAttribute('aria-atomic'),'true');
+ const link=p.locator('.daily-links').getByRole('link',{name:/ひかりのスイッチ/});await link.focus();
+ await other.evaluate(()=>localStorage.setItem('kihamda-daily-clear-v1-lights-2026-10-30','1'));
+ await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent==='今日 1 / 8 クリア　連続クリア 2日');
+ assert(await p.getByRole('link',{name:/ひかりのスイッチ.*クリア済み/}).isVisible());
+ assert(await link.evaluate(el=>el===document.activeElement));
+ assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await c.close();console.log('Daily streak identifies yesterday and updates accessibly without moving focus');
+}
+{
  const c=await b.newContext(),p=await c.newPage(),requests=new Set();let release,allStarted;
  const gate=new Promise(resolve=>{release=resolve});
  const started=new Promise(resolve=>{allStarted=resolve});

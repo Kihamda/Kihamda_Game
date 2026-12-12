@@ -1589,9 +1589,9 @@ function orderFive(){
   for(const [value,label] of Object.entries(orderLabels)){const b=document.createElement('button');b.type='button';b.dataset.difficulty=value;b.textContent=label;b.setAttribute('aria-pressed',String(mode===value));b.addEventListener('click',event=>{if(mode===value)return;const interrupted=index>0&&!finished;orderDifficulty=value;start();if(interrupted){status.textContent='前のゲームを中止したよ';announcement.textContent=status.textContent}if(event.detail===0)document.querySelector(`.order-modes [data-difficulty="${value}"]`)?.focus()});group.append(b)}status.before(group);
   const hint=document.createElement('button');hint.type='button';hint.className='path-undo order-hint';hint.textContent='ヒント';const toolbar=document.createElement('div');toolbar.className='order-toolbar';status.before(toolbar);toolbar.append(status,hint);
   const rules={easy:'1から4まで順番に押そう。',normal:'1から16まで順番に押そう。最初のタップで計測開始！',hard:'残った数の小さい方と大きい方を交互に押そう。',oni:'小さい奇数と大きい偶数を交互に押そう。',kiwami:'1から始め、3倍して17以上なら17未満まで17を引こう。'};instructions.textContent=rules[mode];
-  function readBest(key){try{const raw=localStorage.getItem(key);if(raw===null||!raw.trim())return null;const value=Number(raw);return Number.isFinite(value)&&value>=0?value:null}catch(_){return null}}
+  function readBest(key){const raw=localStorage.getItem(key);if(raw===null||!raw.trim())return null;const value=Number(raw);return Number.isFinite(value)&&value>=0?value:null}
   function updateBest(key,seconds){try{const old=readBest(key);if(old===null||seconds<old)localStorage.setItem(key,String(seconds));return old===null?seconds:Math.min(old,seconds)}catch(_){return null}}
-  if(mode==='normal'){const best=readBest(legacyKey);record.hidden=best===null;record.textContent=best===null?'':`自己ベスト ${best.toFixed(2)}秒`}
+  if(mode==='normal'){try{const best=readBest(legacyKey);record.hidden=best===null;record.textContent=best===null?'':`自己ベスト ${best.toFixed(2)}秒`}catch(_){record.hidden=false;record.textContent='記録を読み込めないため、保存できない場合があるよ。'}}
   hint.addEventListener('click',()=>{if(finished||aborted)return;hints++;hintValue=seq[index];announcement.textContent=`次は${hintValue}`;render()});
   const buttons=nums.map(n=>button(n,event=>{
     if(aborted||finished)return;
@@ -1601,9 +1601,9 @@ function orderFive(){
     if(index===seq.length){finished=true;hint.disabled=true;if(mode!=='easy'){
       const seconds=(performance.now()-started)/1000,key=`kihamda-order-${mode}-v2-${errors?'errors':'perfect'}-${hints?'hint':'plain'}`;
       const categoryBest=updateBest(key,seconds),condition=`${errors?'まちがいあり':'まちがいなし'}・${hints?'ヒントあり':'ヒントなし'}`;
-      if(mode==='normal'&&!hints)updateBest(legacyKey,seconds);
-      const oldBest=mode==='normal'?readBest(legacyKey):null;
-      record.hidden=false;record.textContent=categoryBest===null?'このブラウザでは記録を保存できないよ':`${condition}の自己ベスト ${categoryBest.toFixed(2)}秒${oldBest===null?'':`（ふつうの従来記録 ${oldBest.toFixed(2)}秒）`}`;
+      let oldBest=null,legacyFailed=false;
+      if(mode==='normal'){if(!hints){oldBest=updateBest(legacyKey,seconds);legacyFailed=oldBest===null}else{try{oldBest=readBest(legacyKey)}catch(_){legacyFailed=true}}}
+      record.hidden=false;record.textContent=categoryBest===null?'このブラウザでは記録を保存できないよ':`${condition}の自己ベスト ${categoryBest.toFixed(2)}秒${oldBest===null?'':`（ふつうの従来記録 ${oldBest.toFixed(2)}秒）`}${legacyFailed?'。従来の記録を確認または保存できなかったよ。':''}`;
       status.textContent=`ゴール！ ${seconds.toFixed(2)}秒　まちがい ${errors}回　ヒント ${hints}回`;
     }else status.textContent=`クリア！ まちがい ${errors}回　ヒント ${hints}回`;}
     else render();
@@ -1642,9 +1642,10 @@ function memoryFive(reset){
     }
     return {cards,matched,open:[],history:history.map(pair=>[...pair]),turns,undos,locked:false};
   }
-  function readRaw(){try{return {raw:localStorage.getItem(storageKey),available:true}}catch(_){return {raw:null,available:false}}}
+  let readFailed=false;
+  function readRaw(){try{return {raw:localStorage.getItem(storageKey),available:true}}catch(_){readFailed=true;return {raw:null,available:false}}}
   function load(){const current=readRaw();try{if(!current.raw)return null;const data=JSON.parse(current.raw);if(data.version!==2)return null;const restored=stateFrom(data.cards,data.history,data.turns,data.undos);if(restored)restored.snapshot=current.raw;return restored}catch(_){return null}}
-  function persist(){try{const raw=JSON.stringify({version:2,cards:state.cards,history:state.history,turns:state.turns,undos:state.undos});localStorage.setItem(storageKey,raw);state.snapshot=raw;return true}catch(_){record.hidden=false;record.textContent='このブラウザでは途中の記録を保存できないよ';return false}}
+  function persist(){if(readFailed||state.unsafe){state.unsafe=true;record.hidden=false;record.textContent='このブラウザでは途中の記録を保存できないよ';return false}try{const raw=JSON.stringify({version:2,cards:state.cards,history:state.history,turns:state.turns,undos:state.undos});localStorage.setItem(storageKey,raw);state.snapshot=raw;return true}catch(_){record.hidden=false;record.textContent='このブラウザでは途中の記録を保存できないよ';return false}}
   function fresh(){
     let cards;
     if(mode==='easy'||mode==='normal'){
@@ -1655,10 +1656,10 @@ function memoryFive(reset){
     return stateFrom(cards,[],0,0);
   }
   let conflictOnReset=false;
-  if(reset&&memoryStates[mode]){const current=readRaw();conflictOnReset=current.available&&current.raw!==memoryStates[mode].snapshot}
+  if(reset&&memoryStates[mode]){readFailed=!!memoryStates[mode].unsafe;const current=readRaw();conflictOnReset=current.available&&current.raw!==memoryStates[mode].snapshot}
   if(conflictOnReset)memoryStates[mode]=load()||fresh();else if(reset)memoryStates[mode]=fresh();else if(!memoryStates[mode])memoryStates[mode]=load()||fresh();
-  const state=memoryStates[mode];if(state.snapshot===undefined)state.snapshot=readRaw().raw;if(reset&&!conflictOnReset)persist();let timer=0;
-  function isCurrent(){const current=readRaw();if(!current.available||current.raw===state.snapshot)return true;memoryStates[mode]=load()||fresh();if(memoryStates[mode].snapshot===undefined)memoryStates[mode].snapshot=current.raw;start();status.textContent='別のタブの新しい記録を表示したよ';return false}
+  const state=memoryStates[mode];if(state.snapshot===undefined)state.snapshot=readRaw().raw;if(readFailed||state.unsafe){state.unsafe=true;record.hidden=false;record.textContent='このブラウザでは途中の記録を保存できないよ'}if(reset&&!conflictOnReset)persist();let timer=0;
+  function isCurrent(){const current=readRaw();if(!current.available){state.unsafe=true;record.hidden=false;record.textContent='このブラウザでは途中の記録を保存できないよ';return true}if(state.unsafe||current.raw===state.snapshot)return true;memoryStates[mode]=load()||fresh();if(memoryStates[mode].snapshot===undefined)memoryStates[mode].snapshot=current.raw;start();status.textContent='別のタブの新しい記録を表示したよ';return false}
   category.textContent='記憶';board.classList.add('memory-five');board.dataset.memorySize=size;board.style.setProperty('--memory-size',size);
   const group=document.createElement('div');group.className='lights-modes memory-modes';group.setAttribute('role','group');group.setAttribute('aria-label','難易度');
   for(const [value,label] of Object.entries(memoryLabels)){const b=document.createElement('button');b.type='button';b.dataset.difficulty=value;b.textContent=label;b.setAttribute('aria-pressed',String(value===mode));b.addEventListener('click',event=>{if(value===mode)return;memoryDifficulty=value;start();if(event.detail===0)document.querySelector(`.memory-modes [data-difficulty="${value}"]`)?.focus()});group.append(b)}
@@ -1731,9 +1732,10 @@ function slideFive(reset){
     }
     return state;
   }
-  function readRaw(){try{return {raw:localStorage.getItem(storageKey),available:true}}catch(_){return {raw:null,available:false}}}
+  let readFailed=false;
+  function readRaw(){try{return {raw:localStorage.getItem(storageKey),available:true}}catch(_){readFailed=true;return {raw:null,available:false}}}
   function load(){const read=readRaw();try{if(!read.raw)return null;const data=JSON.parse(read.raw);if(data.version!==2)return null;const value=stateFrom(data.initial,data.limit,data.actions);if(value)value.snapshot=read.raw;return value}catch(_){return null}}
-  function persist(){try{const raw=JSON.stringify({version:2,initial:state.initial,limit:state.limit,actions:state.actions});localStorage.setItem(storageKey,raw);state.snapshot=raw;return true}catch(_){record.hidden=false;record.textContent='このブラウザでは途中の記録を保存できないよ';return false}}
+  function persist(){if(readFailed||state.unsafe){state.unsafe=true;record.hidden=false;record.textContent='このブラウザでは途中の記録を保存できないよ';return false}try{const raw=JSON.stringify({version:2,initial:state.initial,limit:state.limit,actions:state.actions});localStorage.setItem(storageKey,raw);state.snapshot=raw;return true}catch(_){record.hidden=false;record.textContent='このブラウザでは途中の記録を保存できないよ';return false}}
   function fresh(){
     if(mode==='hard'||mode==='oni'||mode==='kiwami'){
       const pool=slideCandidates[mode],p=pool[Math.floor(Math.random()*pool.length)];
@@ -1745,15 +1747,15 @@ function slideFive(reset){
     return stateFrom(tiles.join(''),null,[]);
   }
   let conflictOnReset=false;
-  if(reset&&slideStates[mode]){const current=readRaw();conflictOnReset=current.available&&current.raw!==slideStates[mode].snapshot}
+  if(reset&&slideStates[mode]){readFailed=!!slideStates[mode].unsafe;const current=readRaw();conflictOnReset=current.available&&current.raw!==slideStates[mode].snapshot}
   if(conflictOnReset)slideStates[mode]=load()||fresh();
   else if(reset)slideStates[mode]=fresh();
   else if(!slideStates[mode])slideStates[mode]=load()||fresh();
   let state=slideStates[mode];
-  if(state.snapshot===undefined)state.snapshot=readRaw().raw;
+  if(state.snapshot===undefined)state.snapshot=readRaw().raw;if(readFailed||state.unsafe){state.unsafe=true;record.hidden=false;record.textContent='このブラウザでは途中の記録を保存できないよ'}
   if(reset&&!conflictOnReset)persist();
   function isCurrent(){
-    const current=readRaw();if(!current.available||current.raw===state.snapshot)return true;
+    const current=readRaw();if(!current.available){state.unsafe=true;record.hidden=false;record.textContent='このブラウザでは途中の記録を保存できないよ';return true}if(state.unsafe||current.raw===state.snapshot)return true;
     slideStates[mode]=load()||fresh();if(slideStates[mode].snapshot===undefined)slideStates[mode].snapshot=current.raw;
     start();status.textContent='別のタブの新しい記録を表示したよ';return false;
   }
@@ -1991,7 +1993,7 @@ function offerCopy(text) {
     const urlStart=text.lastIndexOf('\n');
     const shareData=urlStart<0?{text}:{text:text.slice(0,urlStart),url:text.slice(urlStart+1)};
     try { await navigator.share(shareData); }
-    catch (error) { if(error.name!=='AbortError' && generation===runGeneration && attempt===copyAttempt && copyResult.onclick===copyHandler && !copyResult.hidden && (!['path','sum'].includes(id) || activeDailyDate===null || startedDate===todayInTokyo())) await copyHandler(null, focusAtStart); }
+    catch (error) { if(error?.name!=='AbortError' && generation===runGeneration && attempt===copyAttempt && copyResult.onclick===copyHandler && !copyResult.hidden && (!['path','sum'].includes(id) || activeDailyDate===null || startedDate===todayInTokyo())) await copyHandler(null, focusAtStart); }
   };
 }
 // Keep the newest day and one earlier day without letting an old tab replace newer progress.
@@ -2371,7 +2373,7 @@ function threeFiveGame(){
   function update(next){if(!next.ok){conflicted=true;showRecord();render();return false}warning=next.warning||warning;state=session.view();showRecord();return true}
   function render(){const p=threeFive.replay(mode,state.variant,state.actions),win=threeFive.line(p.board,size,'X')||threeFive.line(p.board,size,'O');buttons.forEach((b,i)=>{const mark=p.board[i];b.textContent=mark==='X'?'○':mark==='O'?'×':'';b.classList.toggle('three-winner',!!win?.includes(i));b.setAttribute('aria-label',`${Math.floor(i/size)+1}行${i%size+1}列 ${mark==='X'?'あなたの丸':mark==='O'?'コンピューターのバツ':'空き'}`);b.setAttribute('aria-disabled',String(conflicted||p.finished||mark!=='.'))});if(p.finished){const result=p.result==='win'?'あなたの勝ち！':p.result==='draw'?'引き分け':config.limit!==null&&!threeFive.line(p.board,size,'O')?'手数いっぱい':'コンピューターの勝ち';status.textContent=result;offerCopy(`3つならべ${mode==='normal'?'':` ${labels[mode]}`} ${result}\nhttps://game.kihamda.net/play-three.html`)}else status.textContent=config.limit===null?'あなたの番　○を置こう':`あと${config.limit-p.turns}手　○を置こう`}
   for(let i=0;i<size*size;i++)buttons.push(button('',event=>{const before=threeFive.replay(mode,state.variant,state.actions);if(conflicted||before.finished||before.board[i]!=='.')return;if(update(session.move(i))){markGameStarted();const last=state.actions.at(-1);announcement.textContent=`あなたは${Math.floor(i/size)+1}行${i%size+1}列に置いたよ。${last.c===null?'':`コンピューターは${Math.floor(last.c/size)+1}行${last.c%size+1}列に置いたよ。`}`;render();if(threeFive.replay(mode,state.variant,state.actions).finished&&event.detail===0)restart.focus()}}));
-  threeRestartGuard=()=>{if(conflicted)return;if(update(session.restart()))start()};cleanup=()=>{threeRestartGuard=null;players.remove();modes.remove();refresh.remove();board.style.removeProperty('--three-size');delete board.dataset.threeSize};showRecord();render();
+  threeRestartGuard=()=>{if(conflicted)return;if(update(session.restart())){announcement.textContent='';copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true;copyFeedback.textContent='';render()}};cleanup=()=>{threeRestartGuard=null;players.remove();modes.remove();refresh.remove();board.style.removeProperty('--three-size');delete board.dataset.threeSize};showRecord();render();
 }
 
 const games = {
@@ -2429,7 +2431,7 @@ const games = {
     const historyTitle=document.createElement('h2');historyTitle.textContent='これまでのヒント';const history=document.createElement('ol');history.className='number-history';form.append(label,input,submit,hint,error);board.append(clues,form,historyTitle,history);
     function render(){const p=numberFive.progress(mode,state.answer,state.guesses),last=state.guesses.at(-1);history.replaceChildren();for(const value of state.guesses){const item=document.createElement('li');item.textContent=value===state.answer?`${value}：正解！`:`${value}：もっと${value<state.answer?'大きい':'小さい'}`;history.append(item)}historyTitle.hidden=!state.guesses.length;hint.textContent=`答えの範囲：${p.low}〜${p.high}`;input.disabled=submit.disabled=p.finished||conflicted;if(p.finished){status.textContent=p.won?`正解！ ${state.guesses.length}回で当てたよ`:`答えは ${state.answer} だったよ`;offerCopy(`かくれた数${mode==='normal'?'':` ${labels[mode]}`} ${state.guesses.length}回で${p.won?'正解':'挑戦'}\nhttps://game.kihamda.net/play-number.html`)}else status.textContent=`${last===undefined?'':`${last}：もっと${last<state.answer?'大きい':'小さい'}。`}残り ${config.limit-state.guesses.length}回`}
     form.addEventListener('submit',event=>{event.preventDefault();const p=numberFive.progress(mode,state.answer,state.guesses);if(p.finished||conflicted)return;const text=input.value.normalize('NFKC').trim(),guess=Number(text);if(!/^\d+$/.test(text)||!Number.isSafeInteger(guess)||guess<1||guess>config.max){error.textContent=`1から${config.max}の整数を入力してね。`;input.setAttribute('aria-invalid','true');return}if(guess<p.low||guess>p.high){error.textContent=`${p.low}から${p.high}の数を入力してね。`;input.setAttribute('aria-invalid','true');return}error.textContent='';input.removeAttribute('aria-invalid');if(update(session.guess(guess))){markGameStarted();input.value='';render();if(numberFive.progress(mode,state.answer,state.guesses).finished)restart.focus()}});
-    numberRestartGuard=()=>{if(conflicted)return;if(update(session.restart()))start()};cleanup=()=>{numberRestartGuard=null;modes.remove();refresh.remove()};showRecord();render();
+    numberRestartGuard=()=>{if(conflicted)return;if(update(session.restart())){analyticsStarted=false;analyticsCleared=false;announcement.textContent='';input.value='';error.textContent='';input.removeAttribute('aria-invalid');clues.textContent=config.moduli.map(m=>`${m}で割った余りは${state.answer%m}`).join('、');copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true;copyFeedback.textContent='';render()}};cleanup=()=>{numberRestartGuard=null;modes.remove();refresh.remove()};showRecord();render();
   },
   mirror() {
     const mode=mirrorDifficulty,labels={easy:'かんたん',normal:'ふつう',hard:'難関',oni:'鬼',kiwami:'極'},size=mode==='easy'?2:mode==='kiwami'?4:3;
@@ -2438,17 +2440,17 @@ const games = {
     const modes=document.createElement('div');modes.className='mirror-five-modes';modes.setAttribute('role','group');modes.setAttribute('aria-label','難易度');
     for(const [value,label] of Object.entries(labels)){const option=document.createElement('button');option.type='button';option.dataset.difficulty=value;option.textContent=label;option.setAttribute('aria-pressed',String(value===mode));option.addEventListener('click',event=>{if(value===mode)return;mirrorDifficulty=value;start();if(event.detail===0)document.querySelector(`.mirror-five-modes [data-difficulty="${value}"]`)?.focus()});modes.append(option)}status.before(modes);
     const storage={getItem:key=>window.localStorage.getItem(key),setItem:(key,value)=>window.localStorage.setItem(key,value)};
-    const session=mirrorFive.makeSession(storage,mode),loaded=session.load();let warning=loaded.warning||null,conflicted=false,state=session.view();const buttons=[];
+    const session=mirrorFive.makeSession(storage,mode),loaded=session.load();let warning=loaded.warning||null,conflicted=false,state=session.view();const buttons=[],samples=[];
     const refresh=document.createElement('button');refresh.type='button';refresh.className='mirror-five-refresh';refresh.textContent='最新の記録を読み込む';refresh.hidden=true;refresh.addEventListener('click',()=>start());record.after(refresh);
     function showRecord(){record.hidden=!warning&&!conflicted&&!state.wins;record.textContent=conflicted?'別のタブで更新されたよ。最新の記録を読み込んでね。':warning?'このブラウザでは記録を保存できないよ':`クリア ${state.wins}回`;refresh.hidden=!conflicted}
     function update(next){if(!next.ok){conflicted=true;showRecord();render();return false}warning=next.warning||warning;state=session.view();showRecord();return true}
     for(const label of ['お手本','こたえ']){const heading=document.createElement('span');heading.className='mirror-heading';heading.textContent=label;board.append(heading)}
     for(let row=0;row<size;row++){
-      for(let col=0;col<size;col++){const i=row*size+col,on=Boolean(state.sample&(1<<i)),cell=document.createElement('span');cell.className=on?'mirror-sample on':'mirror-sample';cell.textContent=on?'●':'・';cell.setAttribute('role','img');cell.setAttribute('aria-label',`お手本 ${row+1}行${col+1}列 ${on?'ぬり':'空き'}`);board.append(cell)}
+      for(let col=0;col<size;col++){const cell=document.createElement('span');cell.setAttribute('role','img');samples.push(cell);board.append(cell)}
       for(let col=0;col<size;col++){const i=row*size+col,cell=button('',()=>{if(conflicted||state.finished)return;if(update(session.move(i))){markGameStarted();render()}});buttons.push(cell)}
     }
-    function render(){buttons.forEach((cell,i)=>{const on=Boolean(state.board&(1<<i));cell.className=on?'on':'';cell.textContent=on?'●':'・';cell.setAttribute('aria-pressed',String(on));cell.setAttribute('aria-disabled',String(state.finished||conflicted));cell.setAttribute('aria-label',`こたえ ${Math.floor(i/size)+1}行${i%size+1}列 ${on?'ぬり':'空き'}`)});status.textContent=state.finished?`クリア！ ${state.moves}手でできたよ`:`${state.moves}手`;if(state.finished)offerCopy(`かがみのもよう${mode==='normal'?'':` ${labels[mode]}`} ${state.moves}手でクリア\nhttps://game.kihamda.net/play-mirror.html`)}
-    mirrorRestartGuard=()=>{if(conflicted)return;if(update(session.restart()))start()};cleanup=()=>{mirrorRestartGuard=null;modes.remove();refresh.remove();board.style.removeProperty('--mirror-size');delete board.dataset.mirrorSize};showRecord();render();
+    function render(){samples.forEach((cell,i)=>{const on=Boolean(state.sample&(1<<i));cell.className=on?'mirror-sample on':'mirror-sample';cell.textContent=on?'●':'・';cell.setAttribute('aria-label',`お手本 ${Math.floor(i/size)+1}行${i%size+1}列 ${on?'ぬり':'空き'}`)});buttons.forEach((cell,i)=>{const on=Boolean(state.board&(1<<i));cell.className=on?'on':'';cell.textContent=on?'●':'・';cell.setAttribute('aria-pressed',String(on));cell.setAttribute('aria-disabled',String(state.finished||conflicted));cell.setAttribute('aria-label',`こたえ ${Math.floor(i/size)+1}行${i%size+1}列 ${on?'ぬり':'空き'}`)});status.textContent=state.finished?`クリア！ ${state.moves}手でできたよ`:`${state.moves}手`;if(state.finished)offerCopy(`かがみのもよう${mode==='normal'?'':` ${labels[mode]}`} ${state.moves}手でクリア\nhttps://game.kihamda.net/play-mirror.html`)}
+    mirrorRestartGuard=()=>{if(conflicted)return;if(update(session.restart())){analyticsStarted=false;analyticsCleared=false;announcement.textContent='';copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true;copyFeedback.textContent='';render()}};cleanup=()=>{mirrorRestartGuard=null;modes.remove();refresh.remove();board.style.removeProperty('--mirror-size');delete board.dataset.mirrorSize};showRecord();render();
   },
   series() {
     const mode=seriesDifficulty,labels={easy:'かんたん',normal:'ふつう',hard:'難関',oni:'鬼',kiwami:'極'};
@@ -2472,7 +2474,7 @@ const games = {
       for(const value of choices(q)){const option=button(waiting?`${value}${value===q.answer?' 正解':value===state.answers[index]?' 選んだ':''}`:String(value),event=>{if(conflicted||waiting)return;if(update(session.answer(value))){markGameStarted();render();if(event.detail===0)board.querySelector('.series-next')?.focus()}});option.className='series-choice';option.dataset.value=String(value);option.setAttribute('aria-disabled',String(waiting||conflicted));}
       if(waiting){const feedback=document.createElement('p');feedback.className='series-feedback';feedback.setAttribute('role','status');feedback.textContent=`${state.answers[index]===q.answer?'正解！':'おしい！'} 答えは${q.answer}。${q.explanation}`;board.append(feedback);const next=button(index===4?'結果を見る':'次の問題',event=>{if(update(session.advance())){render();if(event.detail===0)(board.querySelector('.series-choice')||restart).focus()}});next.className='series-next';next.disabled=conflicted;}
     }
-    seriesRestartGuard=()=>{if(conflicted)return;if(update(session.restart()))start()};cleanup=()=>{seriesRestartGuard=null;modes.remove();refresh.remove()};showRecord();render();
+    seriesRestartGuard=()=>{if(conflicted)return;if(update(session.restart())){analyticsStarted=false;analyticsCleared=false;announcement.textContent='';copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true;copyFeedback.textContent='';render()}};cleanup=()=>{seriesRestartGuard=null;modes.remove();refresh.remove()};showRecord();render();
   },
   shift() {
     const level=shiftDifficulty,labels={easy:'かんたん',normal:'ふつう',hard:'難関',oni:'鬼',kiwami:'極'};
@@ -2489,7 +2491,7 @@ const games = {
     for(let col=0;col<size;col++){const control=button('↓',()=>move('column',col));control.className='shift-control';control.style.gridColumn=String(col+1);control.style.gridRow=String(size+1);control.setAttribute('aria-label',`${col+1}列を下へ動かす`);controls.push({button:control,axis:'column',index:col})}
     const undo=button('戻す',()=>{if(update(session.back()))announcement.textContent='一手戻したよ';render()});undo.className='shift-undo';undo.style.gridColumn=String(size+1);undo.style.gridRow=String(size+1);undo.setAttribute('aria-label','一手戻す');
     function render(){const progress=state.state,count=progress.moves.length,last=progress.moves.at(-1)?.axis,cap=state.puzzle.cap;cells.forEach((cell,i)=>{cell.textContent=progress.board[i];cell.setAttribute('aria-label',`${Math.floor(i/size)+1}行${i%size+1}列 ${progress.board[i]}`)});for(const x of controls){const unavailable=conflicted||progress.finished||level==='hard'&&x.index===1;x.button.disabled=unavailable;x.button.setAttribute('aria-disabled',String(unavailable))}undo.disabled=conflicted||!count;undo.setAttribute('aria-disabled',String(undo.disabled));const direction=level==='kiwami'?(last?`次は${last==='row'?'列':'行'}`:'行か列を選ぼう'):level==='oni'?(progress.phase?'次は1から9':'まず上の段に7・8・9'):'';status.textContent=progress.finished?`クリア！ ${count}回で並べたよ`:cap===null?`${count}回 ${direction}`:`あと${cap-count}回 ${direction}`;if(progress.finished)offerCopy(`たてよこシフト ${labels[level]} ${count}回でクリア\nhttps://game.kihamda.net/play-shift.html`);else{copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true}}
-    shiftRestartGuard=()=>{if(conflicted)return;if(!update(session.restart()))return;start()};cleanup=()=>{shiftRestartGuard=null;delete board.dataset.shiftSize;modes.remove();refresh.remove()};showRecord();render();
+    shiftRestartGuard=()=>{if(conflicted)return;if(!update(session.restart()))return;announcement.textContent='';render()};cleanup=()=>{shiftRestartGuard=null;delete board.dataset.shiftSize;modes.remove();refresh.remove()};showRecord();render();
   },
   swap(reset) {
     const daily=params.get('mode')==='daily',date=daily?(swapDate??todayInTokyo()):null,level=swapDifficulty;
@@ -2509,7 +2511,7 @@ const games = {
     const clues=state.puzzle.targets.map((_,i)=>{const clue=document.createElement('span');clue.className='swap-clue';clue.setAttribute('role','img');clue.style.gridColumn=String(i<size?size+1:i-size+1);clue.style.gridRow=String(i<size?i+1:size+1);board.append(clue);return clue});
     const undo=document.createElement('button');undo.type='button';undo.className='swap-five-undo';undo.textContent='一手戻す';undo.addEventListener('click',()=>{selected=null;if(update(session.back()))announcement.textContent='一手戻したよ';render()});board.after(undo);
     function render(){const progress=state.state,sums=swapFive.sums(progress.values),count=progress.moves.length,cap=state.puzzle.cap,last=progress.moves.at(-1)?.direction;cells.forEach((cell,i)=>{cell.textContent=String(progress.values[i]);cell.setAttribute('aria-pressed',String(selected===i));cell.setAttribute('aria-disabled',String(conflicted||progress.finished));cell.setAttribute('aria-label',`${Math.floor(i/size)+1}行${i%size+1}列 ${progress.values[i]}${selected===i?' 選択中':''}`)});clues.forEach((clue,i)=>{clue.textContent=`${sums[i]} / ${state.puzzle.targets[i]}`;clue.setAttribute('aria-label',`${i<size?`${i+1}行`:`${i-size+1}列`} 合計 ${sums[i]} 目標 ${state.puzzle.targets[i]}`);clue.classList.toggle('matched',sums[i]===state.puzzle.targets[i])});undo.disabled=conflicted||progress.finished||count===0;const next=level==='kiwami'?(last?`次は${last==='horizontal'?'縦':'横'}`:'横か縦を選ぼう'):'';status.textContent=progress.finished?`クリア！ ${count}回でそろえたよ`:cap!==null?`あと${cap-count}回 ${next}`:`${count}回 ${next}`;if(progress.finished)offerCopy(`たし算スワップ ${labels[level]}${daily?` ${date}`:''} ${count}回でクリア\nhttps://game.kihamda.net/play-swap.html${daily?`?mode=daily&difficulty=${level}&version=1&date=${date}`:''}`)}
-    swapRestartGuard=()=>{if(conflicted)return;if(!update(session.restart()))return;start()};cleanup=()=>{swapRestartGuard=null;delete board.dataset.swapSize;modes.remove();refresh.remove();undo.remove()};showRecord();render();
+    swapRestartGuard=()=>{if(conflicted)return;if(!update(session.restart()))return;selected=null;announcement.textContent='';copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true;copyFeedback.textContent='';render()};cleanup=()=>{swapRestartGuard=null;delete board.dataset.swapSize;modes.remove();refresh.remove();undo.remove()};showRecord();render();
   },
   swapLegacy(reset) {
 
@@ -2633,7 +2635,7 @@ const games = {
       if(finished){const won=progress.answer.every((v,i)=>v===state.puzzle.order[i]);status.textContent=won?`正解！ ${progress.count}回くらべたよ`:`おしい！ 答え：${state.puzzle.order.map(i=>names[i]).join(' → ')}（${progress.count}回）`;if(won)offerCopy(`くらべて順番${level==='normal'?'':` ${labels[level]}`}${daily?` ${date}`:''} ${progress.count}回で正解\nhttps://game.kihamda.net/play-balance.html${daily?`?mode=daily&difficulty=${level}&version=1&date=${date}`:''}`)}
       else status.textContent=limit===null?`${progress.count}回くらべたよ`:`あと ${limit-progress.count}回くらべられるよ`;
     }
-    balanceRestartGuard=()=>{if(conflicted)return;if(!update(session.restart()))return;start()};
+    balanceRestartGuard=()=>{if(conflicted)return;if(!update(session.restart()))return;mode='compare';selected=[];announcement.textContent='';copyResult.hidden=true;copyResult.onclick=null;copyFeedback.hidden=true;copyFeedback.textContent='';render()};
     cleanup=()=>{balanceRestartGuard=null;modes.remove();refresh.remove();board.style.removeProperty('--balance-columns')};showRecord();render();
   },
 
@@ -2742,7 +2744,7 @@ const games = {
     });submit.className='code-submit';
     const history=document.createElement('ol');history.className='code-history';history.setAttribute('aria-label','回答の履歴');history.tabIndex=-1;board.append(history);
     function render(){selected.hidden=finished;selected.textContent=selection.length?`選んだ順：${selection.map(i=>names[i]).join('・')}`:`形を${length}つ選んでね`;choices.forEach((b,i)=>{b.hidden=finished;b.disabled=finished||conflicted||(selection.length===length&&(repeats||!selection.includes(i)));repeats?b.removeAttribute('aria-pressed'):b.setAttribute('aria-pressed',String(selection.includes(i)))});undo.hidden=finished;undo.disabled=conflicted||selection.length===0;submit.hidden=finished;submit.disabled=conflicted||selection.length!==length;history.replaceChildren();history.tabIndex=attempts.length?0:-1;for(const attempt of attempts){const li=document.createElement('li'),feedback=clue==='parity'?`位置が同じ数：${attempt.exact%2?'奇数':'偶数'}`:clue==='exact'?`位置も同じ ${attempt.exact}`:`位置も同じ ${attempt.exact}、形だけ同じ ${attempt.present}`;li.textContent=`${attempt.values.map(i=>names[i]).join('・')}：${feedback}`;history.append(li)}status.textContent=finished?(attempts.at(-1).exact===length?`正解！ ${attempts.length}回で当てたよ`:`答えは ${answer.map(i=>names[i]).join('・')} だったよ`):`あと ${limit-attempts.length}回`}
-    codeRestartGuard=()=>{if(conflicted)return;const result=adapter.restart();if(!result.ok){conflicted=true;showRecord();render();return}start()};
+    codeRestartGuard=()=>{if(conflicted)return;const result=adapter.restart();if(!result.ok){conflicted=true;showRecord();render();return}warning=result.warning||warning;state=adapter.view();answer=state.session.answer;selection=[];attempts=[];finished=false;analyticsStarted=false;analyticsCleared=false;announcement.textContent='';showRecord();render()};
     cleanup=()=>{codeRestartGuard=null;modes.remove();refresh.remove();status.after(record);board.style.removeProperty('--code-columns')};render();
   },
   recall() {
@@ -2763,8 +2765,8 @@ const games = {
       for(let i=sequence.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[sequence[i],sequence[j]]=[sequence[j],sequence[i]]}
     }else for(let i=0;i<first;i++)extend();
     let position=0,mistakes=0,phase='preview',expected=[];
-    function readBest(){try{const raw=localStorage.getItem(recordKey),value=Number(raw);return raw!==null&&raw.trim()&&Number.isSafeInteger(value)&&value>=0?value:null}catch(_){return null}}
-    function displayBest(){const best=readBest();record.hidden=best===null;record.textContent=best===null?'':`最少の間違い ${best}回`}
+    function readBest(){const raw=localStorage.getItem(recordKey),value=Number(raw);return raw!==null&&raw.trim()&&Number.isSafeInteger(value)&&value>=0?value:null}
+    function displayBest(){try{const best=readBest();record.hidden=best===null;record.textContent=best===null?'':`最少の間違い ${best}回`}catch(_){record.hidden=false;record.textContent='記録を読み込めないため、保存できない場合があるよ。'}}
     function saveBest(){try{const best=readBest();if(best===null||mistakes<best)localStorage.setItem(recordKey,String(mistakes));displayBest()}catch(_){record.hidden=false;record.textContent='記録を保存できなかったよ'}}
     displayBest();
     const ready=button('覚えた',e=>{
@@ -2811,8 +2813,8 @@ const games = {
     let frame=0,startedAt=0;
     function stopProgress(){cancelAnimationFrame(frame);progress.hidden=true;progress.value=0}
     function tick(now){progress.value=Math.min(3000,Math.max(0,now-startedAt));if(progress.value<3000)frame=requestAnimationFrame(tick)}
-    function readBest(){try{const raw=localStorage.getItem(recordKey),value=Number(raw);return raw!==null&&raw.trim()&&Number.isFinite(value)&&value>=0?value:null}catch(_){return null}}
-    function showBest(){const best=readBest();record.hidden=best===null;record.textContent=best===null?'':`差の合計のベスト ${format(best)}秒`}
+    function readBest(){const raw=localStorage.getItem(recordKey),value=Number(raw);return raw!==null&&raw.trim()&&Number.isFinite(value)&&value>=0?value:null}
+    function showBest(){try{const best=readBest();record.hidden=best===null;record.textContent=best===null?'':`差の合計のベスト ${format(best)}秒`}catch(_){record.hidden=false;record.textContent='記録を読み込めないため、保存できない場合があるよ。'}}
     function saveBest(value){try{const old=readBest();if(old===null||value<old)localStorage.setItem(recordKey,String(value));showBest()}catch(_){record.hidden=false;record.textContent='記録を保存できなかったよ'}}
     showBest();
     const control=button('スタート',()=>{
@@ -3164,8 +3166,8 @@ const games = {
     if(config?.targets){const baseWaves=config.waves,baseTargets=config.targets,variant=Math.floor(Math.random()*10),makeTransform=v=>lane=>((v>=5?4-lane:lane)+v%5)%5,transform=makeTransform(variant);config.waves=baseWaves.map(row=>row.map(transform));config.targets=baseTargets.map(lane=>lane===null?null:transform(lane));config.start=transform(2)+1;if(mode==='kiwami'){const second=makeTransform(Math.floor(Math.random()*10));config.waves.push(...baseWaves.map(row=>row.map(second)));config.targets.push(...baseTargets.map(lane=>lane===null?null:second(lane)));}}
     if(config?.targets){const lanes=document.createElement('div');lanes.className='dodge-lanes';lanes.setAttribute('aria-hidden','true');centers.forEach((pos,index)=>{const label=document.createElement('span');label.style.left=`${pos/4}%`;label.textContent=String(index+1);lanes.append(label)});board.append(lanes);}
     const recordKey=`kihamda-dodge-v2-${mode}`;
-    function displayRecord(){try{const value=localStorage.getItem(recordKey);let message='';if(mode==='normal'){const seconds=Number(value);if(value!==null&&value.trim()&&Number.isFinite(seconds)&&seconds>=0)message=`ベスト ${seconds.toFixed(1)}秒`;}else if(value==='clear')message='クリア済み';record.hidden=true;record.textContent=message;startButton.replaceChildren(document.createTextNode(mode==='kiwami'?'問題を見る':'スタート'));if(message){startButton.append(document.createElement('br'));const note=document.createElement('small');note.textContent=message;startButton.append(note);}}catch(_){}}
-    function saveRecord(){if(mode!=='normal'&&outcome!=='クリア！')return;try{if(mode==='normal'){const raw=localStorage.getItem(recordKey),value=Number(raw);if(raw===null||!raw.trim()||!Number.isFinite(value)||value<elapsed)localStorage.setItem(recordKey,String(elapsed));}else if(outcome==='クリア！')localStorage.setItem(recordKey,'clear');displayRecord();}catch(_){record.textContent='記録を保存できなかったよ';}}
+    function displayRecord(){try{const value=localStorage.getItem(recordKey);let message='';if(mode==='normal'){const seconds=Number(value);if(value!==null&&value.trim()&&Number.isFinite(seconds)&&seconds>=0)message=`ベスト ${seconds.toFixed(1)}秒`;}else if(value==='clear')message='クリア済み';record.hidden=true;record.textContent=message;startButton.replaceChildren(document.createTextNode(mode==='kiwami'?'問題を見る':'スタート'));if(message){startButton.append(document.createElement('br'));const note=document.createElement('small');note.textContent=message;startButton.append(note);}}catch(_){record.hidden=false;record.textContent='記録を読み込めないため、保存できない場合があるよ。'}}
+    function saveRecord(){if(mode!=='normal'&&outcome!=='クリア！')return;try{const raw=localStorage.getItem(recordKey);if(mode==='normal'){const value=Number(raw);if(raw===null||!raw.trim()||!Number.isFinite(value)||value<elapsed)localStorage.setItem(recordKey,String(elapsed));}else if(raw!=='clear')localStorage.setItem(recordKey,'clear');displayRecord();}catch(_){record.hidden=false;record.textContent='記録を保存できなかったよ';}}
     displayRecord();
     let passed=0,outcome='',spawned=0;
     const texts={easy:'星をよけよう。6回よけたらクリア。',normal:gameCatalog.dodge.instructions,hard:'星のすき間を通ろう。6回よけたらクリア。',oni:'列は左から1〜5。偶数回は指定の列へ進もう。',kiwami:'偶数回は前の列に表示数を足す。5を超えたら5を引く。'};
@@ -3443,12 +3445,12 @@ async function findUntouchedDaily() {
       await dailyLevelsLoading;
     }
     const parsers = {
-      circuit: circuitRecoveryModules.createParser(),
-      lights: lightsRecoveryModules.createParser(),
-      garden: gardenRecoveryModules.createParser(),
-      sum: recoveryModules.createParser({sum:generateFiveSum}),
-      path: pathRecoveryModules.createParser({pathLevels,pathGenerator:generatePathPuzzle}),
-      sort: sortRecoveryModules.createParser(generateTrialSortPuzzle),
+      circuit: candidates.includes('circuit') ? circuitRecoveryModules.createParser() : null,
+      lights: candidates.includes('lights') ? lightsRecoveryModules.createParser() : null,
+      garden: candidates.includes('garden') ? gardenRecoveryModules.createParser() : null,
+      sum: candidates.includes('sum') ? recoveryModules.createParser({sum:generateFiveSum}) : null,
+      path: candidates.includes('path') ? pathRecoveryModules.createParser({pathLevels,pathGenerator:generatePathPuzzle}) : null,
+      sort: candidates.includes('sort') ? sortRecoveryModules.createParser(generateTrialSortPuzzle) : null,
     };
     function eligibleProgress(game, key, parsed) {
       if (parsed.state !== 'ready') return false;
@@ -3692,9 +3694,13 @@ dailyLinks.className = 'next-games-links next-daily';
 if (dailyIndex !== -1) setDailyLink(dailyOrder[(dailyIndex+1)%dailyOrder.length], 'ほかの今日のパズル');
 dailyLinks.append(dailyLink);
 nextGames.append(nextTitle, nextLinks, dailyLinks, tomorrow);
-nextGames.addEventListener('click', event => {
+function trackNextGameClick(event) {
   const link = event.target.closest('a[data-game]');
   if (link && nextGames.contains(link)) trackGameEvent('next_game_click', {next_game_id:link.dataset.game});
+}
+nextGames.addEventListener('click', trackNextGameClick);
+nextGames.addEventListener('auxclick', event => {
+  if (event.button === 1) trackNextGameClick(event);
 });
 for (const [selector, method] of [['#copy-result','copy'], ['#share-result','web_share'], ['#share-x','x']]) {
   document.querySelector(selector).addEventListener('click', () => trackGameEvent('share_click', {method}));
@@ -3777,6 +3783,14 @@ function updateNextGames() {
 }
 new MutationObserver(updateNextGames).observe(status, {childList:true, characterData:true, subtree:true});
 new MutationObserver(updateNextGames).observe(category, {childList:true, characterData:true, subtree:true});
+// A different tab can finish a recommended daily puzzle while this result is open.
+window.addEventListener('storage', event => {
+  if (!nextGames.hidden && category.textContent.startsWith('今日のパズル') &&
+      (event.key === null || event.key.startsWith('kihamda-daily-clear-v1-'))) updateNextGames();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !nextGames.hidden && category.textContent.startsWith('今日のパズル')) updateNextGames();
+});
 start();
 
 function pathFiveVolatile(reset) {

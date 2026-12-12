@@ -501,10 +501,10 @@ const server = http.createServer((req, res) => {
       assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage})),beforeLegacyLights);
       await page.evaluate(()=>localStorage.setItem('kihamda-daily-lights-previous',localStorage.getItem('kihamda-daily-lights')));
       await page.reload();
-      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 1日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 1日（昨日まで）');
       await page.evaluate(()=>{localStorage.removeItem('kihamda-daily-lights-previous');localStorage.setItem('kihamda-daily-lights',JSON.stringify({date:'2026-10-30',cells:Array(16).fill(false),moves:-1}));});
       await page.reload();
-      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 1日');
+      await page.waitForFunction(expected=>document.querySelector('.daily-summary').textContent===expected,'今日 0 / 8 クリア　連続クリア 1日（昨日まで）');
       await page.evaluate(()=>localStorage.setItem('kihamda-daily-lights',JSON.stringify({date:'2026-10-30',cells:Array(16).fill(false),moves:1})));
       await page.goto(`${origin}/game.html?game=lights&mode=daily&difficulty=legacy`);
       await page.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('クリア！'));

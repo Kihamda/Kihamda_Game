@@ -50,14 +50,16 @@ async function solve(page,game,partial=false){
       assert.equal(new URL(data.url).searchParams.get('date'),'2026-10-27');
       assert.equal(new URL(await sharedPage.locator('#share-x').getAttribute('href')).searchParams.get('text'),copied);
       await shareContext.close();console.log('Native share sends result and challenge URL as separate fields');
-      const deniedContext=await browser.newContext();
-      await deniedContext.addInitScript(()=>{Object.defineProperty(navigator,'share',{value:async()=>{throw new Error('share failed')}});Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copiedText=text}}})});
-      const deniedPage=await deniedContext.newPage();
-      await deniedPage.clock.install({time:new Date('2026-10-27T03:00:00Z')});
-      await deniedPage.goto(gameUrl(origin,'garden'));await solve(deniedPage,'garden');await deniedPage.locator('#share-result').click();
-      await deniedPage.locator('#copy-feedback').waitFor({state:'visible'});
-      assert.equal((await deniedPage.evaluate(()=>window.copiedText)).replace(/\r\n/g,'\n'),copied,'failed native sharing falls back to copying the full result');
-      await deniedContext.close();
+      for(const rejection of ['error','null']){
+        const deniedContext=await browser.newContext();
+        await deniedContext.addInitScript(rejection=>{Object.defineProperty(navigator,'share',{value:async()=>{throw rejection==='null'?null:new Error('share failed')}});Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copiedText=text}}})},rejection);
+        const deniedPage=await deniedContext.newPage();
+        await deniedPage.clock.install({time:new Date('2026-10-27T03:00:00Z')});
+        await deniedPage.goto(gameUrl(origin,'garden'));await solve(deniedPage,'garden');await deniedPage.locator('#share-result').click();
+        await deniedPage.locator('#copy-feedback').waitFor({state:'visible'});
+        assert.equal((await deniedPage.evaluate(()=>window.copiedText)).replace(/\r\n/g,'\n'),copied,`${rejection}: failed native sharing falls back to copying the full result`);
+        await deniedContext.close();
+      }
       if(process.env.CHECK_SHARE_PAYLOAD){await context.close();return}
     }
     if(!process.env.CHECK_GENERATED_ANALYTICS&&!process.env.CHECK_DAILY_RECOMMENDATION_ONLY){
@@ -83,15 +85,45 @@ async function solve(page,game,partial=false){
       if(process.env.CHECK_PATH_SHARE_LEVELS){await context.close();return}
     }
     if(!process.env.CHECK_GENERATED_ANALYTICS){
+    for(const width of [375,1280])for(const [game,title] of [['circuit','くるくる回路'],['garden','かずの花壇']]){
+      const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
+      await p.goto(`${origin}/${process.env.SITE_DIR?'play-lights.html':'game.html?game=lights'}`);
+      await solve(p,'lights');
+      const section=p.locator('.next-games');
+      assert(await section.isVisible());
+      assert.equal(await section.locator('.next-games-links:not(.next-daily) a').count(),2);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await section.locator(`.next-games-links:not(.next-daily) a[data-game="${game}"]`).click();
+      await p.waitForFunction(title=>document.querySelector('#title')?.textContent.includes(title),title);
+      await session.close();console.log(`${width}px: normal lights result link to ${game} passed`);
+    }
     for(const width of [375,1280]){
       const p=await browser.newPage({viewport:{width,height:800}});
-      await p.goto(origin+(process.env.SITE_DIR?'/site-info.html':'/about.html'));
+      await p.goto(origin+'/index.html');
+      await p.getByRole('link',{name:'このサイトについて'}).click();
       assert(await p.getByText('共有リンクから開く「チャレンジ」の途中経過は保存されず、ページを閉じると消えます。',{exact:false}).isVisible());
+      assert(await p.getByText('トップの「今日のパズル」は、8作品それぞれについて、いずれかの難易度をクリアすると1作品として数えます。',{exact:false}).isVisible());
+      assert(await p.getByText('チャレンジの結果はこの集計に含まれません。',{exact:false}).isVisible());
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await p.close();
     }
+    for(const width of [375,1280]){
+      const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage(),other=await session.newPage();
+      await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      await p.goto(gameUrl(origin,'garden'));await solve(p,'garden');
+      await p.waitForFunction(()=>document.querySelector('.next-daily a')?.dataset.game==='sum' && document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'));
+      await other.goto(origin+'/index.html');
+      await other.evaluate(()=>localStorage.setItem('kihamda-daily-clear-v1-sum-2026-10-30','1'));
+      await p.waitForFunction(()=>document.querySelector('.next-daily a')?.dataset.game==='path' && document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'));
+      await other.evaluate(()=>localStorage.removeItem('kihamda-daily-clear-v1-sum-2026-10-30'));
+      await p.waitForFunction(()=>document.querySelector('.next-daily a')?.dataset.game==='sum' && document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'));
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await session.close();console.log(`${width}px: recommendation refreshes after another tab changes completion`);
+    }
     for(const game of ['swap','balance','circuit','sort'])for(const width of [375,1280]){
       const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
+      console.log(`${width}px: checking ${game} recommendation`);
+      p.on('pageerror',error=>console.error(`${game}: ${error.stack}`));
       const sortDataRequests=[];p.on('request',request=>{if(new URL(request.url()).pathname.endsWith('/sort-levels.json'))sortDataRequests.push(request.url())});
       await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
       await session.addInitScript(()=>localStorage.setItem('kihamda-daily-clear-v1-lights-2026-10-30','1'));
@@ -224,6 +256,19 @@ async function solve(page,game,partial=false){
         await session.close();console.log('Legacy recommendation and home summary preserve saved records');
       }
       if(process.env.SITE_DIR){
+        for(const remaining of ['swap','balance']){
+          const session=await browser.newContext(),p=await session.newPage(),requests=[];
+          await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+          await session.addInitScript(remaining=>{
+            for(const game of ['swap','balance','circuit','lights','garden','sum','sort'])
+              if(game!==remaining)localStorage.setItem(`kihamda-daily-clear-v1-${game}-2026-10-30`,'1');
+          },remaining);
+          p.on('request',request=>{if(/\/(daily-recovery\.js|(?:garden|sum|path|sort)-levels\.json)$/.test(new URL(request.url()).pathname))requests.push(request.url())});
+          await p.goto(gameUrl(origin,'path')+'?difficulty=easy');await solve(p,'path');
+          await p.waitForFunction(game=>document.querySelector('.next-daily a')?.dataset.game===game,remaining);
+          assert.deepEqual(requests,[],`${remaining} alone needs no recovery assets`);
+          await session.close();console.log(`fixed recommendation: ${remaining} skips recovery assets`);
+        }
         {
           const session=await browser.newContext(),p=await session.newPage(),requests=[];
           await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
@@ -244,11 +289,41 @@ async function solve(page,game,partial=false){
             for(const game of ['swap','balance','circuit','lights','garden','sort'])
               localStorage.setItem(`kihamda-daily-clear-v1-${game}-2026-10-30`,'1');
           });
-          p.on('request',request=>{const name=new URL(request.url()).pathname.split('/').pop();if(/^(garden|sum|path|sort)-levels\.json$/.test(name))requests.push(name)});
+          p.on('request',request=>{const name=new URL(request.url()).pathname.split('/').pop();if(/^(daily-recovery\.js|(garden|sum|path|sort)-levels\.json)$/.test(name))requests.push(name)});
           await p.goto(gameUrl(origin,'path')+'?difficulty=easy');await solve(p,'path');
           await p.waitForFunction(()=>document.querySelector('.next-daily a')?.dataset.game==='sum');
-          assert.deepEqual(requests,['sum-levels.json'],'only the remaining candidate requires its problem data');
+          assert.deepEqual(requests,['sum-levels.json'],'sum uses the already loaded recovery module and needs only its problem data');
           await session.close();console.log('fixed recommendation: only remaining candidate data is loaded');
+        }
+        {
+          const session=await browser.newContext(),p=await session.newPage(),requests=[];
+          await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+          await session.addInitScript(()=>{
+            for(const game of ['balance','circuit','lights','garden','path','sort'])
+              localStorage.setItem(`kihamda-daily-clear-v1-${game}-2026-10-30`,'1');
+          });
+          p.on('request',request=>{const name=new URL(request.url()).pathname.split('/').pop();if(/^(daily-recovery\.js|sum-levels\.json)$/.test(name))requests.push(name)});
+          await p.goto(gameUrl(origin,'swap')+'?mode=daily');
+          assert.equal(await p.evaluate(()=>findUntouchedDaily()),'sum');
+          assert.deepEqual(requests.sort(),['daily-recovery.js','sum-levels.json'],'sum loads its missing recovery module and problem data');
+          await session.close();console.log('fixed recommendation: missing sum recovery is loaded');
+        }
+        {
+          const session=await browser.newContext(),p=await session.newPage();
+          await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+          await session.addInitScript(()=>{
+            for(const game of ['balance','circuit','lights','garden','path'])
+              localStorage.setItem(`kihamda-daily-clear-v1-${game}-2026-10-30`,'1');
+          });
+          let releaseRecovery;const gate=new Promise(resolve=>{releaseRecovery=resolve});
+          await p.route('**/daily-recovery.js',async route=>{await gate;await route.continue()});
+          await p.goto(gameUrl(origin,'swap')+'?mode=daily');
+          const sumRequest=p.waitForRequest('**/sum-levels.json',{timeout:5000});
+          const sortRequest=p.waitForRequest('**/sort-levels.json',{timeout:5000});
+          const recommendation=p.evaluate(()=>findUntouchedDaily());
+          try{await Promise.all([sumRequest,sortRequest])}finally{releaseRecovery()}
+          assert.equal(await recommendation,'sum');
+          await session.close();console.log('fixed recommendation: recovery and candidate data load in parallel');
         }
         {
           const session=await browser.newContext(),p=await session.newPage();let requests=0;
@@ -589,6 +664,7 @@ async function solve(page,game,partial=false){
     await tracked.locator('#copy-result').click();await tracked.locator('#share-result').click();
     await tracked.locator('#share-x').evaluate(link=>link.addEventListener('click',event=>event.preventDefault()));await tracked.locator('#share-x').click();
     await tracked.locator('.next-games a').first().evaluate(link=>link.addEventListener('click',event=>event.preventDefault()));await tracked.locator('.next-games a').first().click();
+    await tracked.locator('.next-games a').first().evaluate(link=>link.addEventListener('auxclick',event=>event.preventDefault()));await tracked.locator('.next-games a').first().click({button:'middle'});
     assert.deepEqual(await tracked.evaluate(()=>window.events),[
       ['event','game_start',{game_id:'garden',mode:'daily'}],
       ['event','game_clear',{game_id:'garden',mode:'daily'}],
@@ -596,6 +672,7 @@ async function solve(page,game,partial=false){
       ['event','share_click',{game_id:'garden',method:'copy'}],
       ['event','share_click',{game_id:'garden',method:'web_share'}],
       ['event','share_click',{game_id:'garden',method:'x'}],
+      ['event','next_game_click',{game_id:'garden',next_game_id:'sum'}],
       ['event','next_game_click',{game_id:'garden',next_game_id:'sum'}]
     ]);
     await tracked.reload();await tracked.waitForFunction(()=>document.querySelectorAll('#board button').length&&!document.querySelector('#restart').disabled);

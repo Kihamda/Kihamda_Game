@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const element=()=>({classList:{remove(){}},style:{},replaceChildren(){},append(){},after(){},setAttribute(){},addEventListener(){}});
 const elements=new Map(),context={URLSearchParams,MutationObserver:class{observe(){}},location:{search:'?game=unknown'},document:{createElement:element,body:{dataset:{},classList:{remove(){}}},querySelector(s){if(!elements.has(s))elements.set(s,element());return elements.get(s)}}};
-vm.runInNewContext(fs.readFileSync('site/game.js','utf8'),context);
+context.window ||= {}; context.window.addEventListener = () => {}; context.document.addEventListener = () => {};vm.runInNewContext(fs.readFileSync('site/game.js','utf8'),context);
 const boards=new Set();let previous='';
 for(let n=0;n<3653;n++){
  const d=new Date(Date.UTC(2026,0,1)+n*86400000), args=[d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate()];
