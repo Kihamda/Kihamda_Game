@@ -19,7 +19,7 @@ const context = {
     }
   }
 };
-vm.runInNewContext(fs.readFileSync('site/game.js', 'utf8'), context);
+context.window ||= {}; context.window.addEventListener = () => {}; context.document.addEventListener = () => {};vm.runInNewContext(fs.readFileSync('site/game.js', 'utf8'), context);
 const results = [];
 let previous;
 for (let n = 0; n < 3653; n++) {
