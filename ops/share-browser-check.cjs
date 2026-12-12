@@ -35,7 +35,7 @@ async function solve(page,game,partial=false){
   await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
   try{
     const origin=`http://127.0.0.1:${server.address().port}`,context=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),page=await context.newPage();
-    if(!process.env.CHECK_GENERATED_ANALYTICS){
+    if(!process.env.CHECK_GENERATED_ANALYTICS&&!process.env.CHECK_SHARE_BOARDS){
       const shareContext=await browser.newContext({permissions:['clipboard-read','clipboard-write']});
       await shareContext.addInitScript(()=>Object.defineProperty(navigator,'share',{value:async data=>{window.sharedData=data}}));
       const sharedPage=await shareContext.newPage();
@@ -43,9 +43,11 @@ async function solve(page,game,partial=false){
       await sharedPage.goto(gameUrl(origin,'garden'));await solve(sharedPage,'garden');
       await sharedPage.locator('#copy-result').click();await sharedPage.locator('#copy-feedback').waitFor({state:'visible'});
       const copied=(await sharedPage.evaluate(()=>navigator.clipboard.readText())).replace(/\r\n/g,'\n');
+      assert.match(copied.split('\n')[0],/クリア #\d+ 2026-10-27 \d+手$/);
       await sharedPage.locator('#share-result').click();
       const data=await sharedPage.evaluate(()=>window.sharedData);
       assert.equal(`${data.text}\n${data.url}`,copied,'native share and clipboard contain the same result');
+      assert.match(copied,/\n#KihamdaGames\n同じ問題に挑戦\nhttps:\/\/game\.kihamda\.net\/play-garden\.html\?/);
       assert.match(data.url,/^https:\/\/game\.kihamda\.net\/play-garden\.html\?/);
       assert.equal(new URL(data.url).searchParams.get('date'),'2026-10-27');
       assert.equal(new URL(await sharedPage.locator('#share-x').getAttribute('href')).searchParams.get('text'),copied);
@@ -60,9 +62,43 @@ async function solve(page,game,partial=false){
         assert.equal((await deniedPage.evaluate(()=>window.copiedText)).replace(/\r\n/g,'\n'),copied,`${rejection}: failed native sharing falls back to copying the full result`);
         await deniedContext.close();
       }
+      for(const width of [375,1280]){
+        const sizedContext=await browser.newContext({viewport:{width,height:800},permissions:['clipboard-read','clipboard-write']});
+        const sizedPage=await sizedContext.newPage();
+        await sizedPage.clock.install({time:new Date('2026-10-27T03:00:00Z')});
+        await sizedPage.goto(gameUrl(origin,'garden'));await solve(sizedPage,'garden');
+        assert(await sizedPage.locator('#copy-result').isVisible());
+        assert(await sizedPage.locator('#share-x').isVisible());
+        assert(await sizedPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await sizedPage.locator('#copy-result').click();await sizedPage.locator('#copy-feedback').waitFor({state:'visible'});
+        assert.equal((await sizedPage.evaluate(()=>navigator.clipboard.readText())).replace(/\r\n/g,'\n'),copied);
+        await sizedContext.close();
+      }
+      console.log('Share result: 375px and 1280px passed');
+      {
+        const session=await browser.newContext(),p=await session.newPage();
+        await session.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('denied')}}}));
+        await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+        const url=new URL(gameUrl(origin,'sum'));url.searchParams.set('difficulty','oni');
+        await p.goto(url.toString());await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+        const puzzle=await p.evaluate(()=>generateFiveSum('oni','2026-10-30'));
+        const day=Math.floor(Date.UTC(2026,9,30)/86400000),index=(day+7*Math.floor(day/100))%100;
+        const groups=JSON.parse(fs.readFileSync('ops/sum-five-fixtures.json','utf8')).oni[index].solution;
+        for(let g=0;g<groups.length;g++){
+          if(g)await p.locator('.sum-groups button').nth(g).click();
+          for(const value of groups[g]){await p.locator('#board button').nth(puzzle.values.indexOf(value)).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
+        }
+        await p.locator('#copy-result').click();
+        const manual=p.getByRole('textbox',{name:'下の文章を選んでコピーしてね'});
+        await manual.waitFor({state:'visible'});const manualText=await manual.inputValue();
+        await p.locator('.sum-groups button').first().click();
+        assert(await manual.isVisible(),'switching groups after clearing must keep the manual copy fallback');
+        assert.equal(await manual.inputValue(),manualText);
+        await session.close();console.log('Sum group switch preserves manual sharing fallback');
+      }
       if(process.env.CHECK_SHARE_PAYLOAD){await context.close();return}
     }
-    if(!process.env.CHECK_GENERATED_ANALYTICS&&!process.env.CHECK_DAILY_RECOMMENDATION_ONLY){
+    if(!process.env.CHECK_GENERATED_ANALYTICS&&!process.env.CHECK_DAILY_RECOMMENDATION_ONLY&&!process.env.CHECK_SHARE_BOARDS){
       for(const difficulty of ['easy','normal','hard','oni','kiwami']){
         const sender=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await sender.newPage();
         await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
@@ -85,6 +121,7 @@ async function solve(page,game,partial=false){
       if(process.env.CHECK_PATH_SHARE_LEVELS){await context.close();return}
     }
     if(!process.env.CHECK_GENERATED_ANALYTICS){
+    if(!process.env.CHECK_LEGACY_RECOMMENDATION&&!process.env.CHECK_SHARE_BOARDS){
     for(const width of [375,1280])for(const [game,title] of [['circuit','くるくる回路'],['garden','かずの花壇']]){
       const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
       await p.goto(`${origin}/${process.env.SITE_DIR?'play-lights.html':'game.html?game=lights'}`);
@@ -120,8 +157,69 @@ async function solve(page,game,partial=false){
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await session.close();console.log(`${width}px: recommendation refreshes after another tab changes completion`);
     }
+    for(const width of [375,1280]){
+      const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage(),other=await session.newPage();
+      await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      await session.addInitScript(()=>{
+        for(const game of ['swap','balance','circuit','lights','sum','path','sort'])
+          localStorage.setItem(`kihamda-daily-clear-v1-${game}-2026-10-30`,'1');
+      });
+      await p.goto(gameUrl(origin,'garden'));await solve(p,'garden');
+      const notice=p.locator('.next-games [role=status]'),link=p.locator('.next-daily a');
+      await notice.getByText('今日のパズルはすべてクリア済み！').waitFor();
+      assert(!(await link.isVisible()));
+      await other.goto(origin+'/index.html');
+      await other.evaluate(()=>localStorage.removeItem('kihamda-daily-clear-v1-sum-2026-10-30'));
+      await p.waitForFunction(()=>document.querySelector('.next-daily a')?.dataset.game==='sum' && !document.querySelector('.next-daily').hidden);
+      assert(!(await notice.isVisible()));
+      await p.evaluate(()=>{
+        indexedDB.databases=async()=>{throw Error('unavailable')};
+        indexedDB.open=()=>{throw Error('unavailable')};
+      });
+      await other.evaluate(()=>localStorage.setItem('kihamda-daily-clear-v1-path-2026-10-30','1'));
+      // A storage event requires an actual value change.
+      await other.evaluate(()=>localStorage.removeItem('kihamda-daily-clear-v1-path-2026-10-30'));
+      await notice.getByText('未クリアのパズルを確認できませんでした。').waitFor();
+      assert(await link.isVisible());
+      assert.match(await link.textContent(),/ほかの今日のパズル/);
+      assert.equal(await p.evaluate(()=>localStorage.getItem('kihamda-daily-clear-v1-swap-2026-10-30')),'1');
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await session.close();console.log(`${width}px: all-cleared, cross-tab update and unavailable storage passed`);
+    }
+    }
+    if(!process.env.CHECK_SHARE_BOARDS) for(const width of [375,1280]){
+      const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage(),other=await session.newPage();
+      await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      await session.addInitScript(()=>{
+        for(const game of ['circuit','lights','sum','path','sort']) localStorage.setItem(`kihamda-daily-clear-v1-${game}-2026-10-30`,'1');
+        localStorage.setItem('kihamda-daily-result-v1-swap-2026-10-30','0');
+        localStorage.setItem('kihamda-daily-result-v1-balance-2026-10-30','1');
+      });
+      await p.goto(gameUrl(origin,'garden'));await solve(p,'garden');
+      const notice=p.locator('.next-games [role=status]'),link=p.locator('.next-daily a');
+      await notice.getByText('今日のパズルはすべてクリア済み！').waitFor();
+      await other.goto(origin+'/index.html');
+      await other.evaluate(()=>localStorage.setItem('kihamda-daily-result-v1-balance-2026-10-30','broken'));
+      await notice.getByText('未クリアのパズルを確認できませんでした。').waitFor();
+      assert(await link.isVisible());
+      await other.evaluate(()=>localStorage.setItem('kihamda-daily-result-v1-balance-2026-10-30','1'));
+      await notice.getByText('今日のパズルはすべてクリア済み！').waitFor();
+      assert.equal(await p.evaluate(()=>localStorage.getItem('kihamda-daily-result-v1-swap-2026-10-30')),'0');
+      await other.evaluate(()=>{
+        localStorage.setItem('kihamda-daily-lights',JSON.stringify({date:'2026-10-30',cells:Array(16).fill(false),moves:3}));
+        localStorage.removeItem('kihamda-daily-clear-v1-lights-2026-10-30');
+      });
+      await notice.getByText('今日のパズルはすべてクリア済み！').waitFor();
+      await other.evaluate(()=>localStorage.setItem('kihamda-daily-lights','broken'));
+      await notice.getByText('未クリアのパズルを確認できませんでした。').waitFor();
+      await other.evaluate(()=>localStorage.setItem('kihamda-daily-lights',JSON.stringify({date:'2026-10-30',cells:Array(16).fill(false),moves:3})));
+      await notice.getByText('今日のパズルはすべてクリア済み！').waitFor();
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await session.close();console.log(`${width}px: legacy results distinguish all-cleared from invalid data`);
+    }
+    if(!process.env.CHECK_LEGACY_RECOMMENDATION){
     for(const game of ['swap','balance','circuit','sort'])for(const width of [375,1280]){
-      const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
+      const session=await browser.newContext({viewport:{width,height:800},permissions:['clipboard-read','clipboard-write']}),p=await session.newPage();
       console.log(`${width}px: checking ${game} recommendation`);
       p.on('pageerror',error=>console.error(`${game}: ${error.stack}`));
       const sortDataRequests=[];p.on('request',request=>{if(new URL(request.url()).pathname.endsWith('/sort-levels.json'))sortDataRequests.push(request.url())});
@@ -129,6 +227,7 @@ async function solve(page,game,partial=false){
       await session.addInitScript(()=>localStorage.setItem('kihamda-daily-clear-v1-lights-2026-10-30','1'));
       const url=new URL(gameUrl(origin,game));if(['swap','balance','sort'].includes(game))url.searchParams.set('mode','daily');
       await p.goto(url.toString());await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      const initialBoard=await p.locator('#board').innerHTML();
       if(process.env.SITE_DIR)assert.equal(sortDataRequests.length,0,`${game}: sort data must not be fetched at startup`);
       const cells=p.locator('#board > button');
       if(game==='swap'){
@@ -144,6 +243,17 @@ async function solve(page,game,partial=false){
         for(const [a,b] of moves){await bottles.nth(a).click();await bottles.nth(b).click();await p.waitForFunction(()=>!document.querySelector('#restart').disabled)}
       }
       assert.match(await p.locator('#status').textContent(),/クリア|正解/);
+      await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});
+      const shared=new URL((await p.evaluate(()=>navigator.clipboard.readText())).split('\n').at(-1));
+      assert.equal(shared.searchParams.get('date'),'2026-10-30');
+      assert.equal(shared.searchParams.get('difficulty'),'normal');
+      const recipient=await browser.newContext(),q=await recipient.newPage();
+      await q.clock.install({time:new Date('2026-10-31T03:00:00Z')});
+      const local=new URL(gameUrl(origin,game));for(const [key,value] of shared.searchParams)local.searchParams.set(key,value);
+      await q.goto(local.toString());await q.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      assert.equal(await q.locator('#category').textContent(),'チャレンジ 2026-10-30');
+      assert.equal(await q.locator('#board').innerHTML(),initialBoard,`${game}: shared board`);
+      await recipient.close();
       const expected={swap:'balance',balance:'circuit',circuit:'garden',sort:'swap'}[game],titles={swap:'たし算スワップ',balance:'くらべて順番',circuit:'くるくる回路',garden:'かずの花壇',sort:'いろわけボトル'};
       await p.waitForFunction(expected=>document.querySelector('.next-daily a')?.dataset.game===expected && document.querySelector('.next-daily a').textContent.includes('おすすめの今日のパズル'),expected,{timeout:10000});
       if(process.env.SITE_DIR)assert.equal(sortDataRequests.length,game==='sort'?0:1,`${game}: sort data loads only for recommendation`);
@@ -154,6 +264,7 @@ async function solve(page,game,partial=false){
       assert(await p.getByRole('link',{name:new RegExp(titles[game]+'.*クリア済み')}).isVisible());
       await session.close();console.log(`${width}px: ${game} clear, saved home summary and recommendation passed`);
     }
+    if(process.env.CHECK_SHARE_BOARDS){await context.close();return}
     for(const game of ['garden','lights','sum','path'])for(const width of [375,1280]){
       const session=await browser.newContext({viewport:{width,height:800}}),p=await session.newPage();
       const sortDataRequests=[];p.on('request',request=>{if(new URL(request.url()).pathname.endsWith('/sort-levels.json'))sortDataRequests.push(request.url())});
@@ -177,6 +288,7 @@ async function solve(page,game,partial=false){
       await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 2 / 8 クリア'));
       assert(await p.getByRole('link',{name:{garden:/かずの花壇.*クリア済み/,lights:/ひかりのスイッチ.*クリア済み/,sum:/ぴったり3枚.*クリア済み/,path:/道つなぎ.*クリア済み/}[game]}).isVisible());
       await session.close();console.log(`${width}px: ${game} clear, saved home summary and recommendation passed${game==='garden'?' with stalled database listing':''}`);
+    }
     }
       {
         const session=await browser.newContext(),p=await session.newPage();
@@ -232,6 +344,39 @@ async function solve(page,game,partial=false){
           for(const value of [active,solved,invalid,duplicate])assert(value.preserved,`${game} legacy IndexedDB unchanged`);
         }
         for(const source of ['localStorage','indexedDB']) {
+          const classification=await p.evaluate(async({source,fixtures})=>{
+            localStorage.clear();
+            const db=await openDailyDatabase();
+            const write=(key,value)=>new Promise((resolve,reject)=>{const tx=db.transaction('games','readwrite');if(value===undefined)tx.objectStore('games').delete(key);else tx.objectStore('games').put(value,key);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});
+            for(const [game,record] of Object.entries(fixtures)) {
+              if(source==='localStorage') localStorage.setItem(`kihamda-daily-${game}`,JSON.stringify(record));
+              else await write(game,[record]);
+            }
+            const before=JSON.stringify(fixtures), all=await findUntouchedDaily();
+            const invalid={...fixtures.lights,date:'invalid'};
+            if(source==='localStorage') localStorage.setItem('kihamda-daily-lights',JSON.stringify(invalid));
+            else await write('lights',[invalid]);
+            const broken=await findUntouchedDaily();
+            if(source==='localStorage') localStorage.setItem('kihamda-daily-lights',JSON.stringify(fixtures.lights));
+            else await write('lights',[fixtures.lights]);
+            // A conflicting invalid source must not be silently treated as a clear.
+            if(source==='localStorage') await write('lights',[invalid]);
+            else localStorage.setItem('kihamda-daily-lights',JSON.stringify(invalid));
+            const conflict=await findUntouchedDaily();
+            if(source==='localStorage') await write('lights',undefined);
+            else localStorage.removeItem('kihamda-daily-lights');
+            const after=source==='localStorage'
+              ? Object.fromEntries(Object.keys(fixtures).map(game=>[game,JSON.parse(localStorage.getItem(`kihamda-daily-${game}`))]))
+              : Object.fromEntries(await Promise.all(Object.keys(fixtures).map(game=>new Promise((resolve,reject)=>{const req=db.transaction('games','readonly').objectStore('games').get(game);req.onsuccess=()=>resolve([game,req.result[0]]);req.onerror=()=>reject(req.error)}))));
+            for(const game of Object.keys(fixtures)) if(source==='indexedDB') await write(game,undefined);
+            db.close();return {all,broken,conflict,preserved:JSON.stringify(after)===before};
+          },{source,fixtures:results.fixtures});
+          assert.equal(classification.all,'all-cleared',`${source}: legacy boards count as cleared`);
+          assert.equal(classification.broken,null,`${source}: malformed board is unknown`);
+          assert.equal(classification.conflict,null,`${source}: conflicting malformed source is unknown`);
+          assert(classification.preserved,`${source}: legacy boards remain unchanged`);
+        }
+        for(const source of ['localStorage','indexedDB']) {
           await p.evaluate(async({source,fixtures})=>{
             localStorage.clear();
             localStorage.setItem('kihamda-daily-clear-v1-swap-2026-10-29','1');
@@ -255,6 +400,7 @@ async function solve(page,game,partial=false){
         }
         await session.close();console.log('Legacy recommendation and home summary preserve saved records');
       }
+      if(process.env.CHECK_LEGACY_RECOMMENDATION){await context.close();return}
       if(process.env.SITE_DIR){
         for(const remaining of ['swap','balance']){
           const session=await browser.newContext(),p=await session.newPage(),requests=[];
@@ -278,7 +424,7 @@ async function solve(page,game,partial=false){
           });
           p.on('request',request=>{if(/\/(daily-recovery\.js|(?:garden|sum|path|sort)-levels\.json)$/.test(new URL(request.url()).pathname))requests.push(request.url())});
           await p.goto(gameUrl(origin,'path')+'?difficulty=easy');await solve(p,'path');
-          assert.equal(await p.evaluate(()=>findUntouchedDaily()),null);
+          assert.equal(await p.evaluate(()=>findUntouchedDaily()),'all-cleared');
           assert.deepEqual(requests,[],'all other daily games cleared: recommendation needs no recovery assets');
           await session.close();console.log('fixed recommendation: all cleared skips recovery assets');
         }
@@ -422,7 +568,7 @@ async function solve(page,game,partial=false){
       const text=await page.evaluate(()=>navigator.clipboard.readText());
       assert.equal(await page.evaluate(()=>shareProgressGrid('0回で正解')), '進捗（🟩 = 1回）\n⬜⬜⬜⬜⬜');
       const capped=await page.evaluate(()=>shareProgressGrid('40手')); assert(capped.includes('25マスまで表示')); assert.equal([...capped.split('\n').slice(1).join('')].filter(cell=>cell==='🟩').length,25);
-      assert.match(text,/#\d+ 2026-10-27 \d+手\r?\n進捗（🟩 = 1手）\r?\n(?:[🟩⬜]+\r?\n)+同じ問題に挑戦\r?\nhttps:\/\/game\.kihamda\.net\/play-/);
+      assert.match(text,/#\d+ 2026-10-27 \d+手\r?\n進捗（🟩 = 1手）\r?\n(?:[🟩⬜]+\r?\n)+#KihamdaGames\r?\n同じ問題に挑戦\r?\nhttps:\/\/game\.kihamda\.net\/play-/);
       const count=Number(text.match(/(\d+)手/)[1]); const grid=text.split('\n').slice(2,-2).join(''); assert.equal([...grid].filter(cell=>cell==='🟩').length,Math.min(count,25));
       assert.equal(new URL(await page.locator('#share-x').getAttribute('href')).searchParams.get('text'),text.replace(/\r\n/g,'\n'));
       assert(text.endsWith(`play-${game}.html${game==='lights'?'?mode=daily&difficulty=normal&version=2&date=2026-10-27':'?difficulty=normal&version=2&date=2026-10-27'}`));

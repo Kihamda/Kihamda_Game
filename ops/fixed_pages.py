@@ -317,10 +317,10 @@ function loadSortData() {
         if source.count(marker) != 1:
             raise ValueError('Cannot insert recovery loader')
         source = source.replace(marker, loader + marker, 1)
-        marker = '    if (!candidates.length) return null;\n    if (!gardenLevels || !sumLevels || !pathLevels) {'
+        marker = "    if (!candidates.length) return 'all-cleared';\n    if (!gardenLevels || !sumLevels || !pathLevels) {"
         if source.count(marker) != 1:
             raise ValueError('Cannot defer recovery loading')
-        source = source.replace(marker, '''    if (!candidates.length) return null;
+        source = source.replace(marker, '''    if (!candidates.length) return 'all-cleared';
     const recovery = {circuit:circuitRecoveryModules, lights:lightsRecoveryModules,
       garden:gardenRecoveryModules, sum:recoveryModules, path:pathRecoveryModules, sort:sortRecoveryModules};
     const recoveryLoad = candidates.some(game => game in recovery && !recovery[game])
