@@ -317,10 +317,10 @@ function loadSortData() {
         if source.count(marker) != 1:
             raise ValueError('Cannot insert recovery loader')
         source = source.replace(marker, loader + marker, 1)
-        marker = '    if (!candidates.length) return null;\n    if (!gardenLevels || !sumLevels || !pathLevels) {'
+        marker = "    if (!candidates.length) return 'all-cleared';\n    if (!gardenLevels || !sumLevels || !pathLevels) {"
         if source.count(marker) != 1:
             raise ValueError('Cannot defer recovery loading')
-        source = source.replace(marker, '''    if (!candidates.length) return null;
+        source = source.replace(marker, '''    if (!candidates.length) return 'all-cleared';
     const recovery = {circuit:circuitRecoveryModules, lights:lightsRecoveryModules,
       garden:gardenRecoveryModules, sum:recoveryModules, path:pathRecoveryModules, sort:sortRecoveryModules};
     const recoveryLoad = candidates.some(game => game in recovery && !recovery[game])
@@ -391,7 +391,14 @@ def fixed_game_chunks(site, selected=None):
     first, remainder = script.split(storage_start, 1)
     storage, remainder = (storage_start + remainder).split(storage_end, 1)
     game, shared = (storage_end + remainder).split(shared_start, 1)
-    return first, storage, game, shared_start + shared
+    common_start = b'const gardenLabels='
+    recovery_markers = (b'const sortRecoveryModules=', b'let sortRecoveryModules=')
+    if game.count(common_start) != 1 or sum(game.count(marker) for marker in recovery_markers) != 1:
+        raise ValueError('Cannot split common game runtime')
+    data, common = game.split(common_start, 1)
+    recovery_start = next(marker for marker in recovery_markers if marker in common)
+    common, tail = (common_start + common).split(recovery_start, 1)
+    return first, storage, data, common, recovery_start + tail, shared_start + shared
 
 
 def fixed_pages(site, release, measurement_id=''):
@@ -432,7 +439,8 @@ def fixed_pages(site, release, measurement_id=''):
             raise ValueError('Cannot insert shared fixed game runtime')
         page = page.replace(game_tag, game_tag + ''.join(
             f'<script src="/kg-releases/{release}/{name}" defer></script>'
-            for name in ('game-storage.js', script.replace('.js', '-tail.js'), 'game-shared.js')
+            for name in ('game-storage.js', script.replace('.js', '-data.js'), 'game-common.js',
+                         script.replace('.js', '-tail.js'), 'game-shared.js')
         ), 1)
         if game != 'swap':
             page = page.replace(f'<script src="/kg-releases/{release}/swap-five.js" defer></script>', '')

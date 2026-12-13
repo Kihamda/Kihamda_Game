@@ -17,13 +17,14 @@ if not re.fullmatch(r'[a-f0-9]{40}', commit):
 prefix = f'kg-releases/{commit}'
 source = Path('site')
 files = {name: (source / name).read_bytes() for name in ('game.html', 'catalog.js', 'swap-five.js', 'game.js', 'garden-levels.json', 'sum-levels.json', 'path-levels.json', 'sort-levels.json', 'style.css', 'about.html')}
-(files['game-no-shift.js'], files['game-storage.js'],
- files['game-no-shift-tail.js'], files['game-shared.js']) = fixed_game_chunks(source)
+(files['game-no-shift.js'], files['game-storage.js'], files['game-no-shift-data.js'],
+ files['game-common.js'], files['game-no-shift-tail.js'], files['game-shared.js']) = fixed_game_chunks(source)
 for game in ('non-daily', 'daily', 'slide', *ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES):
-    chunk, storage, tail, shared = fixed_game_chunks(source, game)
-    if storage != files['game-storage.js'] or shared != files['game-shared.js']:
+    chunk, storage, data, common, tail, shared = fixed_game_chunks(source, game)
+    if storage != files['game-storage.js'] or common != files['game-common.js'] or shared != files['game-shared.js']:
         raise ValueError(f'Shared runtime differs for {game}')
     files[f'game-{game}.js'] = chunk
+    files[f'game-{game}-data.js'] = data
     files[f'game-{game}-tail.js'] = tail
 files['daily-recovery.js'] = recovery_bundle(source)
 minify_assets(files)
