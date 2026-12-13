@@ -647,14 +647,43 @@ async function solve(page,game,partial=false){
       assert.equal(new URL(p.url()).searchParams.has('date'),false);
       await session.close();
     }
+    // A cleared daily board updates its recommendation when the date changes.
+    for(const game of ['swap','balance'])for(const width of [375,1280]){
+      const session=await browser.newContext({permissions:['clipboard-read','clipboard-write'],viewport:{width,height:800}}),p=await session.newPage();
+      await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
+      await session.addInitScript(()=>{for(const game of ['swap','balance','circuit','lights','garden','sum','path','sort'])localStorage.setItem(`kihamda-daily-clear-v1-${game}-2026-10-30`,'1')});
+      const url=new URL(gameUrl(origin,game));url.searchParams.set('mode','daily');
+      await p.goto(url.toString());await p.waitForFunction(()=>document.querySelector('#board button')&&!document.querySelector('#restart').disabled);
+      if(game==='swap'){
+        const cells=p.locator('#board > button'),goal=await p.evaluate(()=>generateDailySwap('2026-10-30').goal);
+        for(let i=0;i<9;i++){const values=(await cells.allTextContents()).map(Number);if(values[i]!==goal[i]){await cells.nth(i).click();await cells.nth(values.indexOf(goal[i])).click();if((await p.locator('#status').textContent()).includes('クリア'))break}}
+      }else{
+        const order=await p.evaluate(()=>generateDailyBalance('2026-10-30'));await p.locator('.balance-mode').nth(1).click();for(const i of order)await p.locator('.balance-choice').nth(i).click();await p.locator('.balance-submit').click();
+      }
+      await p.getByText('今日のパズルはすべてクリア済み！').waitFor();
+      await p.clock.setFixedTime(new Date('2026-10-31T03:00:00Z'));
+      await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+      const today=p.locator('.next-daily a');await today.waitFor({state:'visible'});
+      assert.match(await today.textContent(),/今日のパズルを遊ぶ/);
+      assert.equal(await today.getAttribute('data-game'),game);
+      assert(await p.getByText('今日のパズルはすべてクリア済み！').isHidden());
+      assert(await p.getByText('日替わりパズルは明日も新しい問題で遊べるよ。').isHidden());
+      await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});
+      assert.equal(new URL((await p.evaluate(()=>navigator.clipboard.readText())).split('\n').at(-1)).searchParams.get('date'),'2026-10-30');
+      await today.click();await p.waitForFunction(()=>document.querySelector('#category').textContent==='今日のパズル 2026-10-31');
+      await session.close();console.log(`${game} ${width}px: cleared result updates across midnight`);
+    }
     // A daily board left open across midnight still shares its original date.
-    {
-      const session=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),p=await session.newPage();
+    for(const width of [375,1280])for(const startedBeforeMidnight of [false,true]){
+      const session=await browser.newContext({permissions:['clipboard-read','clipboard-write'],viewport:{width,height:800}}),p=await session.newPage();
+      await session.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args)});
       await p.clock.install({time:new Date('2026-10-30T03:00:00Z')});
       const url=new URL(gameUrl(origin,'swap'));url.searchParams.set('mode','daily');
       await p.goto(url.toString());
       const cells=p.locator('#board > button'),goal=await p.evaluate(()=>generateDailySwap('2026-10-30').goal);
+      if(startedBeforeMidnight){const values=(await cells.allTextContents()).map(Number),i=values.findIndex((value,index)=>value!==goal[index]);await cells.nth(i).click();await cells.nth(values.indexOf(goal[i])).click()}
       await p.clock.setFixedTime(new Date('2026-10-31T03:00:00Z'));
+      await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
       for(let i=0;i<9;i++){const values=(await cells.allTextContents()).map(Number);if(values[i]!==goal[i]){await cells.nth(i).click();await cells.nth(values.indexOf(goal[i])).click();if((await p.locator('#status').textContent()).includes('クリア'))break}}
       assert.match(await p.locator('#status').textContent(),/^クリア/);
       await p.locator('#copy-result').click();await p.locator('#copy-feedback').waitFor({state:'visible'});
@@ -662,6 +691,14 @@ async function solve(page,game,partial=false){
       assert.match(text,/ふつう #\d+ 2026-10-30 \d+回でクリア\r?\n進捗（🟩 = 1回）/);
       assert.equal(new URL(text.split('\n').at(-1)).searchParams.get('date'),'2026-10-30');
       assert.equal(await p.evaluate(()=>localStorage.getItem('kihamda-daily-clear-v1-swap-2026-10-31')),null);
+      const events=await p.evaluate(()=>window.events.filter(event=>['game_start','game_clear','daily_clear'].includes(event[1])));
+      assert.deepEqual(events,[['event','game_start',{game_id:'swap',mode:startedBeforeMidnight?'daily':'challenge'}],['event','game_clear',{game_id:'swap',mode:startedBeforeMidnight?'daily':'challenge'}]]);
+      const today=p.locator('.next-daily a');await today.waitFor({state:'visible'});
+      assert.match(await today.textContent(),/今日のパズルを遊ぶ/);
+      assert(await p.getByText('日替わりパズルは明日も新しい問題で遊べるよ。').isHidden());
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await today.click();await p.waitForFunction(()=>document.querySelector('#category').textContent==='今日のパズル 2026-10-31');
+      assert.equal(new URL(p.url()).searchParams.has('date'),false);
       await session.close();
     }
     // Open the copied result in a fresh session on the following day.
@@ -905,9 +942,8 @@ async function solve(page,game,partial=false){
       await p.locator('.balance-submit').click();
       await p.waitForFunction(()=>window.events.some(event=>event[1]==='game_clear'));
       assert.deepEqual(await p.evaluate(()=>window.events),[
-        ['event','game_start',{game_id:'balance',mode:'daily'}],
-        ['event','game_clear',{game_id:'balance',mode:'daily'}],
-        ['event','daily_clear',{game_id:'balance'}]
+        ['event','game_start',{game_id:'balance',mode:startBeforeMidnight?'daily':'challenge'}],
+        ['event','game_clear',{game_id:'balance',mode:startBeforeMidnight?'daily':'challenge'}]
       ],`daily classification across midnight, start before: ${startBeforeMidnight}`);
       await session.close();
     }

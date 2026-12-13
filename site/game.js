@@ -3240,7 +3240,9 @@ function refreshDailyDate() {
   document.body.classList.toggle('daily-stale',stale);
   restart.textContent=stale?'今日の問題へ':'もう一度';
   if(stale&&!isStaleDaily) announcement.textContent='日付が変わったよ。今日の問題を開けるよ。';
+  const changed=stale!==isStaleDaily;
   isStaleDaily=stale;
+  if(changed) updateNextGames();
 }
 function start(reset=false){
   analyticsStarted=false;analyticsCleared=false;
@@ -3785,7 +3787,7 @@ function isGameClear(result) {
 function markGameStarted() {
   if (analyticsStarted) return;
   analyticsStarted=true;
-  analyticsMode=activeDailyDate?'daily':category.textContent.startsWith('チャレンジ')?'challenge':'normal';
+  analyticsMode=activeDailyDate?(activeDailyDate===todayInTokyo()?'daily':'challenge'):category.textContent.startsWith('チャレンジ')?'challenge':'normal';
   trackGameEvent('game_start', {mode:analyticsMode});
 }
 function updateNextGames() {
@@ -3796,9 +3798,9 @@ function updateNextGames() {
   if (cleared && analyticsStarted && !analyticsCleared) {
     analyticsCleared=true;
     trackGameEvent('game_clear', {mode:analyticsMode});
-    if (analyticsMode==='daily') trackGameEvent('daily_clear');
+    if (analyticsMode==='daily' && activeDailyDate===todayInTokyo()) trackGameEvent('daily_clear');
   }
-  const isChallenge = dailyIndex !== -1 && category.textContent.startsWith('チャレンジ');
+  const isChallenge = dailyIndex !== -1 && (category.textContent.startsWith('チャレンジ') || /^\d{4}-\d{2}-\d{2} の問題$/.test(category.textContent));
   tomorrow.hidden = !isDaily;
   const lookup=++dailyLookup;
   dailyNotice.hidden = true;
