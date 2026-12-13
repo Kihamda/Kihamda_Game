@@ -16,12 +16,13 @@ for(const width of [320,375,1280]){
  for(const page of [p,other])await page.clock.install({time:new Date('2026-10-30T03:00:00Z')});
  await c.addInitScript(()=>localStorage.setItem('kihamda-daily-clear-v1-lights-2026-10-29','1'));
  await p.goto(url);await other.goto(url);
- const summary=p.getByRole('status').filter({hasText:'連続クリア'});
+ const summary=p.locator('.daily-summary'), announcement=p.locator('.daily-announcement');
  await summary.waitFor();assert.equal(await summary.textContent(),'今日 0 / 8 クリア　連続クリア 1日（昨日まで）');
- assert.equal(await summary.getAttribute('aria-atomic'),'true');
+ assert.equal(await announcement.getAttribute('role'),'status');assert.equal(await announcement.getAttribute('aria-atomic'),'true');assert.equal(await announcement.textContent(),'');
  const link=p.locator('.daily-links').getByRole('link',{name:/ひかりのスイッチ/});await link.focus();
  await other.evaluate(()=>localStorage.setItem('kihamda-daily-clear-v1-lights-2026-10-30','1'));
  await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent==='今日 1 / 8 クリア　連続クリア 2日');
+ assert.equal(await announcement.textContent(),'今日 1 / 8 クリア　連続クリア 2日');
  assert(await p.getByRole('link',{name:/ひかりのスイッチ.*クリア済み/}).isVisible());
  assert(await link.evaluate(el=>el===document.activeElement));
  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
