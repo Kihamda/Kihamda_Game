@@ -106,7 +106,7 @@ const server = http.createServer((req, res) => {
       await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
       assert.equal(await p.locator('.next-daily a').getAttribute('href'),'game.html?game=path');
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      assert((await p.locator('.next-games p').textContent()).includes('明日'));
+      assert((await p.locator('.next-games p').filter({hasText:'日替わりパズルは明日も新しい問題で遊べるよ。'}).textContent()).includes('明日'));
       await p.locator('.next-daily a').click();
       await p.waitForFunction(()=>document.querySelector('#title').textContent==='まいにち道つなぎ');
       assert(await p.evaluate(()=>localStorage.getItem(`kihamda-daily-clear-v1-sum-${todayInTokyo()}`)==='1'));
@@ -127,7 +127,7 @@ const server = http.createServer((req, res) => {
       await p.waitForFunction(()=>localStorage.getItem(`kihamda-daily-clear-v1-garden-${todayInTokyo()}`)==='1');
       await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
       assert.equal(await p.locator('.next-daily a').getAttribute('href'),'game.html?game=sum');
-      assert((await p.locator('.next-games p').textContent()).includes('明日'));
+      assert((await p.locator('.next-games p').filter({hasText:'日替わりパズルは明日も新しい問題で遊べるよ。'}).textContent()).includes('明日'));
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await p.locator('.next-daily a').click();
       await p.waitForFunction(()=>document.querySelector('#title').textContent==='ぴったり3枚');
