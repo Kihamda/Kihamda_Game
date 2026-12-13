@@ -1,7 +1,12 @@
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
 const root = path.resolve(process.env.SITE_DIR || 'preview');
+let commonRequests = 0;
 const server = http.createServer((req, res) => {
+  if (new URL(req.url, 'http://localhost').pathname.endsWith('/game-common.js')) {
+    commonRequests++;
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+  }
   const file = path.resolve(root, '.' + new URL(req.url, 'http://localhost').pathname);
   if (!file.startsWith(root + path.sep)) return res.writeHead(400).end();
   fs.readFile(file, (error, data) => {
@@ -15,6 +20,17 @@ const server = http.createServer((req, res) => {
   const browser = await chromium.launch({headless:true, ...(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {})});
   try {
     const origin = `http://127.0.0.1:${server.address().port}`;
+    // With cacheable release assets, a second game reuses the common runtime.
+    {
+      const p=await browser.newPage();
+      const before=commonRequests;
+      await p.goto(`${origin}/play-sum.html?difficulty=easy`);
+      await p.waitForFunction(()=>document.querySelectorAll('#board button').length===6);
+      await p.goto(`${origin}/play-path.html`);
+      await p.waitForFunction(()=>document.querySelectorAll('#board button').length>0);
+      assert.equal(commonRequests-before,1);
+      await p.close();
+    }
     // Home progress stays stable during refresh and remains usable by keyboard.
     for (const width of [375,1280]) {
       const p=await browser.newPage({viewport:{width,height:800}});
@@ -129,7 +145,7 @@ const server = http.createServer((req, res) => {
       assert.equal(recoveryRequests.length,1);
       assert.equal(await p.locator('.next-daily a').getAttribute('href'),'play-path.html');
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      assert((await p.locator('.next-games p').textContent()).includes('明日'));
+      assert(await p.locator('.next-games p').filter({hasText:'日替わりパズルは明日も新しい問題で遊べるよ。'}).isVisible());
       await p.locator('.next-daily a').click();
       await p.waitForFunction(()=>document.querySelector('#title').textContent==='まいにち道つなぎ');
       await p.waitForFunction(()=>typeof todayInTokyo==='function');
@@ -162,7 +178,7 @@ const server = http.createServer((req, res) => {
       await p.waitForFunction(()=>localStorage.getItem(`kihamda-daily-clear-v1-garden-${todayInTokyo()}`)==='1');
       await p.waitForFunction(()=>document.querySelector('.next-daily a').textContent.startsWith('おすすめの今日のパズル'));
       assert.equal(await p.locator('.next-daily a').getAttribute('href'),'play-sum.html');
-      assert((await p.locator('.next-games p').textContent()).includes('明日'));
+      assert(await p.locator('.next-games p').filter({hasText:'日替わりパズルは明日も新しい問題で遊べるよ。'}).isVisible());
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await p.locator('.next-daily a').click();
       await p.waitForFunction(()=>document.querySelector('#title').textContent==='ぴったり3枚');

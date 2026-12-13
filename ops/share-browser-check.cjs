@@ -75,6 +75,28 @@ async function solve(page,game,partial=false){
         await sizedContext.close();
       }
       console.log('Share result: 375px and 1280px passed');
+      for(const game of ['path','sum'])for(const method of ['copy','share']){
+        const session=await browser.newContext(),p=await session.newPage();
+        await session.addInitScript(()=>{
+          Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>new Promise((resolve,reject)=>{window.failCopy=reject})}});
+          Object.defineProperty(navigator,'share',{value:()=>new Promise((resolve,reject)=>{window.failShare=reject})});
+        });
+        await p.clock.install({time:new Date('2026-10-30T14:59:00Z')});
+        const url=new URL(gameUrl(origin,game));url.searchParams.set('difficulty','easy');
+        await p.goto(url.toString());await solve(p,game);
+        await p.locator(method==='copy'?'#copy-result':'#share-result').click();
+        await p.clock.setFixedTime(new Date('2026-10-30T15:01:00Z'));
+        if(method==='share'){
+          await p.evaluate(()=>window.failShare(new Error('share denied')));
+          await p.waitForFunction(()=>typeof window.failCopy==='function');
+        }
+        await p.evaluate(()=>window.failCopy(new Error('copy denied')));
+        const manual=p.getByRole('textbox',{name:'下の文章を選んでコピーしてね'});
+        await manual.waitFor({state:'visible'});
+        assert.equal(new URL((await manual.inputValue()).split('\n').at(-1)).searchParams.get('date'),'2026-10-30',`${game} ${method}: retain the original challenge across midnight`);
+        await session.close();
+      }
+      console.log('Pending copy and share failures across midnight: manual copy passed');
       {
         const session=await browser.newContext(),p=await session.newPage();
         await session.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('denied')}}}));
@@ -262,6 +284,17 @@ async function solve(page,game,partial=false){
       if(game==='circuit') await p.evaluate(()=>localStorage.removeItem('kihamda-daily-clear-v1-circuit-2026-10-30'));
       await p.goto(origin+'/index.html');await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 2 / 8 クリア'));
       assert(await p.getByRole('link',{name:new RegExp(titles[game]+'.*クリア済み')}).isVisible());
+      if(game==='swap'){
+        const announcement=p.locator('.daily-announcement');
+        assert.equal(await announcement.getAttribute('role'),'status');
+        assert.equal(await announcement.getAttribute('aria-atomic'),'true');
+        const other=await session.newPage();await other.goto(origin+'/index.html');
+        await other.evaluate(()=>localStorage.setItem('kihamda-daily-clear-v1-garden-2026-10-30','1'));
+        await p.waitForFunction(()=>document.querySelector('.daily-summary').textContent.startsWith('今日 3 / 8 クリア'));
+        assert.equal(await announcement.textContent(),await p.locator('.daily-summary').textContent());
+        assert(await p.getByRole('link',{name:/かずの花壇.*クリア済み/}).isVisible());
+        await other.close();
+      }
       await session.close();console.log(`${width}px: ${game} clear, saved home summary and recommendation passed`);
     }
     if(process.env.CHECK_SHARE_BOARDS){await context.close();return}
@@ -855,6 +888,29 @@ async function solve(page,game,partial=false){
       ['event','daily_clear',{game_id:'garden'}]
     ],'finishing restored progress must emit exactly one completion');
     await resumed.close();
+    for(const startBeforeMidnight of [false,true]){
+      const session=await browser.newContext();
+      await session.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args)});
+      const p=await session.newPage();
+      await p.clock.install({time:new Date('2026-10-30T14:59:00Z')});
+      const url=new URL(gameUrl(origin,'balance'));url.searchParams.set('mode','daily');
+      await p.goto(url.toString());
+      const answer=await p.evaluate(()=>generateDailyBalance('2026-10-30'));
+      await p.locator('.balance-mode').last().click();
+      if(startBeforeMidnight)await p.locator('.balance-choice').nth(answer[0]).click();
+      await p.clock.setSystemTime(new Date('2026-10-30T15:01:00Z'));
+      await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+      assert.equal(await p.locator('#category').textContent(),'2026-10-30 の問題');
+      for(const n of answer.slice(startBeforeMidnight?1:0))await p.locator('.balance-choice').nth(n).click();
+      await p.locator('.balance-submit').click();
+      await p.waitForFunction(()=>window.events.some(event=>event[1]==='game_clear'));
+      assert.deepEqual(await p.evaluate(()=>window.events),[
+        ['event','game_start',{game_id:'balance',mode:'daily'}],
+        ['event','game_clear',{game_id:'balance',mode:'daily'}],
+        ['event','daily_clear',{game_id:'balance'}]
+      ],`daily classification across midnight, start before: ${startBeforeMidnight}`);
+      await session.close();
+    }
     const actions=await browser.newContext();
     await actions.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args);Math.random=()=>0.72;window.testTime=100;Object.defineProperty(performance,'now',{value:()=>window.testTime})});
     const actionPage=await actions.newPage();
@@ -1113,7 +1169,7 @@ async function solve(page,game,partial=false){
     }
     const bottle=await browser.newContext();
     await bottle.addInitScript(()=>{window.events=[];window.gtag=(...args)=>window.events.push(args)});
-    await bottle.route(process.env.SITE_DIR ? /\/game-sort-tail\.js(?:\?.*)?$/ : /\/game\.js(?:\?.*)?$/,async route=>{
+    await bottle.route(process.env.SITE_DIR ? /\/game-sort-data\.js(?:\?.*)?$/ : /\/game\.js(?:\?.*)?$/,async route=>{
       const response=await route.fetch(),source=await response.text();
       const marker='function generateTrialSortPuzzle(mode,date){';
       assert(source.includes(marker));

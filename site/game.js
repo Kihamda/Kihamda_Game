@@ -1834,7 +1834,7 @@ const category = document.querySelector('#category'), controls = document.queryS
 function trackGameEvent(name, details={}) {
   if (typeof window.gtag === 'function') window.gtag('event', name, {game_id:id, ...details});
 }
-let analyticsStarted=false, analyticsCleared=false;
+let analyticsStarted=false, analyticsCleared=false, analyticsMode='normal';
 let cleanup = () => {}, runGeneration = 0, currentDailyStorage = null, sortRestartGuard = null;
 const shuffle = values => { const a = [...values]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 let sumDifficulty=['easy','hard','oni','kiwami'].includes(params.get('difficulty'))?params.get('difficulty'):'normal';
@@ -1977,11 +1977,11 @@ function offerCopy(text) {
   shareX.href=`https://twitter.com/intent/tweet?${new URLSearchParams({text})}`;
   let copyAttempt = 0;
   const copyHandler = async (event, focusAtStart = document.activeElement) => {
-    const generation = runGeneration, attempt = ++copyAttempt, startedDate = todayInTokyo();
+    const generation = runGeneration, attempt = ++copyAttempt;
     let message;
     try { await navigator.clipboard.writeText(text); message = '結果をコピーしたよ'; }
     catch (_) { message = 'コピーできなかったよ'; }
-    if (attempt !== copyAttempt || generation !== runGeneration || copyResult.onclick !== copyHandler || copyResult.hidden || (['path','sum'].includes(id) && activeDailyDate!==null && startedDate!==todayInTokyo())) return;
+    if (attempt !== copyAttempt || generation !== runGeneration || copyResult.onclick !== copyHandler || copyResult.hidden) return;
     copyFeedback.textContent = message;
     copyFeedback.hidden = false;
     document.querySelector('#manual-copy')?.remove();
@@ -1995,11 +1995,11 @@ function offerCopy(text) {
   };
   copyResult.onclick = copyHandler;
   shareResult.onclick=async()=>{
-    const generation=runGeneration, attempt=++copyAttempt, startedDate=todayInTokyo(), focusAtStart=document.activeElement;
+    const generation=runGeneration, attempt=++copyAttempt, focusAtStart=document.activeElement;
     const urlStart=text.lastIndexOf('\n');
     const shareData=urlStart<0?{text}:{text:text.slice(0,urlStart),url:text.slice(urlStart+1)};
     try { await navigator.share(shareData); }
-    catch (error) { if(error?.name!=='AbortError' && generation===runGeneration && attempt===copyAttempt && copyResult.onclick===copyHandler && !copyResult.hidden && (!['path','sum'].includes(id) || activeDailyDate===null || startedDate===todayInTokyo())) await copyHandler(null, focusAtStart); }
+    catch (error) { if(error?.name!=='AbortError' && generation===runGeneration && attempt===copyAttempt && copyResult.onclick===copyHandler && !copyResult.hidden) await copyHandler(null, focusAtStart); }
   };
 }
 // Keep the newest day and one earlier day without letting an old tab replace newer progress.
@@ -3785,8 +3785,8 @@ function isGameClear(result) {
 function markGameStarted() {
   if (analyticsStarted) return;
   analyticsStarted=true;
-  const mode=category.textContent.startsWith('今日のパズル')?'daily':category.textContent.startsWith('チャレンジ')?'challenge':'normal';
-  trackGameEvent('game_start', {mode});
+  analyticsMode=activeDailyDate?'daily':category.textContent.startsWith('チャレンジ')?'challenge':'normal';
+  trackGameEvent('game_start', {mode:analyticsMode});
 }
 function updateNextGames() {
   const result = status.textContent;
@@ -3795,8 +3795,8 @@ function updateNextGames() {
   const isDaily = dailyIndex !== -1 && category.textContent.startsWith('今日のパズル');
   if (cleared && analyticsStarted && !analyticsCleared) {
     analyticsCleared=true;
-    trackGameEvent('game_clear', {mode:isDaily?'daily':category.textContent.startsWith('チャレンジ')?'challenge':'normal'});
-    if (isDaily) trackGameEvent('daily_clear');
+    trackGameEvent('game_clear', {mode:analyticsMode});
+    if (analyticsMode==='daily') trackGameEvent('daily_clear');
   }
   const isChallenge = dailyIndex !== -1 && category.textContent.startsWith('チャレンジ');
   tomorrow.hidden = !isDaily;

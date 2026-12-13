@@ -36,17 +36,24 @@ class FixedPageTest(unittest.TestCase):
             self.assertIn(f'/{script}'.encode(), page)
             self.assertIn((f'/{script}" defer></script><script src="/kg-releases/' + 'a' * 40 + '/game-storage.js').encode(), page)
             self.assertIn(f'/{script[:-3]}-tail.js'.encode(), page)
+            self.assertIn(f'/{script[:-3]}-data.js'.encode(), page)
+            self.assertIn(b'/game-common.js', page)
             self.assertIn(b'/game-shared.js', page)
+            tags = [script, 'game-storage.js', f'{script[:-3]}-data.js', 'game-common.js',
+                    f'{script[:-3]}-tail.js', 'game-shared.js']
+            positions = [page.index(f'/{tag}" defer></script>'.encode()) for tag in tags]
+            self.assertEqual(positions, sorted(positions))
             if name == 'play-swap.html':
                 self.assertIn(b'/swap-five.js', page)
             else:
                 self.assertNotIn(b'/swap-five.js', page)
         for selected in (None, *ISOLATED_GAMES, *DAILY_DATA_GAMES, *OTHER_DAILY_GAMES, 'slide', 'non-daily', 'daily'):
             script = fixed_game_script(site, selected)
-            first, storage, tail, shared = fixed_game_chunks(site, selected)
-            self.assertEqual(first + storage + tail + shared, script)
+            first, storage, data, common, tail, shared = fixed_game_chunks(site, selected)
+            self.assertEqual(first + storage + data + common + tail + shared, script)
             self.assertEqual(storage, fixed_game_chunks(site)[1])
-            self.assertEqual(shared, fixed_game_chunks(site)[3])
+            self.assertEqual(common, fixed_game_chunks(site)[3])
+            self.assertEqual(shared, fixed_game_chunks(site)[5])
             for game in ISOLATED_GAMES:
                 marker = f'const {game}Five='.encode()
                 self.assertIn(marker + (b'(()=>{' if game == selected else b'null;'), script)
